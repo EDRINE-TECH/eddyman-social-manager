@@ -161,6 +161,8 @@ create index if not exists destinations_due_idx on public.post_destinations(stat
 create index if not exists media_workspace_created_idx on public.media_assets(workspace_id, created_at desc);
 create index if not exists notifications_workspace_created_idx on public.notification_events(workspace_id, created_at desc);
 
+alter table public.publishing_attempts add column if not exists workspace_id uuid references public.workspaces(id) on delete cascade;
+
 -- RLS is enabled on every tenant-owned table. Workspace access is membership-based.
 do $$
 declare t text;
@@ -204,6 +206,12 @@ begin
   end loop;
 end $$;
 
--- Publishing attempt rows are scoped through their destination; add explicit workspace_id to keep policies simple.
-alter table public.publishing_attempts add column if not exists workspace_id uuid references public.workspaces(id) on delete cascade;
+-- Publishing attempts carry workspace_id for efficient tenant-scoped queries.
 create index if not exists publishing_attempts_workspace_idx on public.publishing_attempts(workspace_id);
+
+-- Join table policies derive tenant ownership from the parent post.
+alter table public.post_media enable row level security;
+drop policy if exists post_media_member_access on public.post_media;
+create policy post_media_member_access on public.post_media for all
+using (exists (select 1 from public.posts p where p.id = post_media.post_id and public.is_workspace_member(p.workspace_id)))
+with check (exists (select 1 from public.posts p where p.id = post_media.post_id and public.is_workspace_member(p.workspace_id)));
