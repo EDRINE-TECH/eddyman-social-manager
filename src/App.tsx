@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   Activity, BarChart3, Bell, CalendarDays, CheckCircle2, ChevronDown, CircleHelp,
-  Clock3, Cloud, FileImage, Gauge, Globe2, Home, Instagram, LayoutGrid, Menu,
-  MessageSquareText, Plus, Search, Settings, ShieldCheck, Sparkles, SquarePen,
-  Upload, Users, Video, X, Zap, Facebook, Database, HardDrive, PlugZap, LifeBuoy
+  Clock3, Cloud, FileImage, Gauge, Globe2, Home, Instagram, Menu,
+  MessageSquareText, Plus, Settings, ShieldCheck, Sparkles, SquarePen,
+  Upload, Users, Video, X, Zap, Facebook, Database, HardDrive
 } from 'lucide-react'
 
 type Section = 'Dashboard' | 'Create Content' | 'Social Accounts' | 'AI Assistant' | 'Content Calendar' | 'Publishing Queue' | 'Media Library' | 'Publishing History' | 'Analytics & Reports' | 'Notifications' | 'Website Integration' | 'Storage Manager' | 'System Health' | 'Backup & Restore' | 'Settings'
@@ -89,7 +89,7 @@ function App() {
   </div>
 }
 
-function PageHeading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: React.ReactNode }) {
+function PageHeading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: ReactNode }) {
   return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</div>
 }
 
