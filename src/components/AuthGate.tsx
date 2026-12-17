@@ -1,8 +1,8 @@
-import { FormEvent, useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { LockKeyhole, ShieldCheck } from 'lucide-react'
 import { supabase, supabaseConfigured } from '../lib/supabase'
 
-export default function AuthGate({ children }: { children: React.ReactNode }) {
+export default function AuthGate({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [email, setEmail] = useState('')
