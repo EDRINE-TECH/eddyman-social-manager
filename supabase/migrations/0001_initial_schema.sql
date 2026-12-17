@@ -24,7 +24,7 @@ create table if not exists public.workspace_members (
 create table if not exists public.workspace_integrations (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references public.workspaces(id) on delete cascade,
-  provider text not null check (provider in ('meta','ai_gemini','ai_openai_compatible','email')),
+  provider text not null check (provider in ('meta','supabase_tenant','ai_gemini','ai_openai_compatible','email')),
   display_name text,
   encrypted_payload text not null,
   iv text not null,
