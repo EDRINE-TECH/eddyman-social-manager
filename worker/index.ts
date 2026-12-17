@@ -72,11 +72,6 @@ async function encryptSecret(env: Env, value: unknown) {
   const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded)
   return { ciphertext: toBase64(new Uint8Array(cipher)), iv: toBase64(iv), version: 1 }
 }
-async function decryptSecret(env: Env, ciphertext: string, iv: string) {
-  const key = await crypto.subtle.importKey('raw', decodeKey(env.APP_ENCRYPTION_KEY), 'AES-GCM', false, ['decrypt'])
-  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: Uint8Array.from(atob(iv), c => c.charCodeAt(0)) }, key, Uint8Array.from(atob(ciphertext), c => c.charCodeAt(0)))
-  return JSON.parse(new TextDecoder().decode(plain))
-}
 
 async function handle(request: Request, env: Env): Promise<Response> {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204 })
