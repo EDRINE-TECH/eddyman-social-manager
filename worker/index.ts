@@ -88,6 +88,30 @@ async function handle(request: Request, env: Env): Promise<Response> {
 
   if (url.pathname === '/api/me' && request.method === 'GET') return json({ id: user.id, email: user.email || null })
 
+  if (url.pathname === '/api/workspaces' && request.method === 'GET') {
+    const response = await supabaseFetch(env, `workspace_members?select=workspace_id,role,workspaces(id,name,slug,timezone)&user_id=eq.${encodeURIComponent(user.id)}`)
+    if (!response.ok) return fail('Unable to load workspaces.', 502)
+    return json(await response.json())
+  }
+  if (url.pathname === '/api/workspaces' && request.method === 'POST') {
+    let body: { name?: string }
+    try { body = await request.json() as typeof body } catch { return fail('Invalid JSON body.') }
+    const name = (body.name || '').trim().slice(0, 100)
+    if (!name) return fail('Workspace name is required.')
+    const slugBase = name.toLowerCase().normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'workspace'
+    const slug = `${slugBase}-${crypto.randomUUID().slice(0, 8)}`
+    const created = await supabaseFetch(env, 'workspaces', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ name, slug, timezone: 'Africa/Kampala' }) })
+    if (!created.ok) return fail('Unable to create workspace.', 502)
+    const rows = await created.json() as Array<{ id: string; name: string; slug: string; timezone: string }>
+    const workspace = rows[0]
+    const membership = await supabaseFetch(env, 'workspace_members', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ workspace_id: workspace.id, user_id: user.id, role: 'owner' }) })
+    if (!membership.ok) {
+      await supabaseFetch(env, `workspaces?id=eq.${workspace.id}`, { method: 'DELETE' })
+      return fail('Workspace was created but owner membership could not be assigned.', 502)
+    }
+    return json({ workspace_id: workspace.id, role: 'owner', workspaces: workspace }, 201)
+  }
+
   const match = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/integrations\/([a-z0-9_-]+)$/i)
   if (match) {
     const [, workspaceId, provider] = match
