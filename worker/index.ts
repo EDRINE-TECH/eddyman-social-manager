@@ -1,3 +1,6 @@
+interface ScheduledController { scheduledTime: number; cron: string }
+interface ExecutionContext { waitUntil(promise: Promise<unknown>): void }
+
 export interface Env {
   SUPABASE_URL: string
   SUPABASE_ANON_KEY: string
