@@ -112,6 +112,11 @@ async function handle(request: Request, env: Env): Promise<Response> {
       await supabaseFetch(env, `workspaces?id=eq.${workspace.id}`, { method: 'DELETE' })
       return fail('Workspace was created but owner membership could not be assigned.', 502)
     }
+    const queue = await supabaseFetch(env, 'queue_settings', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ workspace_id: workspace.id, timezone: 'Africa/Kampala', automatic_enabled: false, emergency_stop: false, shared_daily_limit: 3, per_account_daily_limit: 2 }) })
+    if (!queue.ok) {
+      await supabaseFetch(env, `workspaces?id=eq.${workspace.id}`, { method: 'DELETE' })
+      return fail('Workspace was created but default publishing settings could not be created.', 502)
+    }
     return json({ workspace_id: workspace.id, role: 'owner', workspaces: workspace }, 201)
   }
 
