@@ -3,7 +3,7 @@ import IntegrationCredentialForm from './components/IntegrationCredentialForm'
 import { useWorkspace } from './components/AuthGate'
 import {
   Activity, BarChart3, Bell, CalendarDays, CheckCircle2, ChevronDown, CircleHelp,
-  Clock3, Cloud, FileImage, Gauge, Globe2, Home, Instagram, Menu,
+  Clock3, Cloud, FileImage, Gauge, Globe2, Home, Instagram, Mail, Menu,
   MessageSquareText, Plus, Settings, ShieldCheck, Sparkles, SquarePen,
   Upload, Users, Video, X, Zap, Facebook, Database, HardDrive
 } from 'lucide-react'
@@ -110,14 +110,13 @@ function Dashboard({ stopPublishing, setStopPublishing, setActive, notify }: { s
         <SetupItem icon={Database} title="Connect Supabase" text="Configure the secure application database." onClick={() => setActive('Settings')}/>
         <SetupItem icon={Facebook} title="Connect Meta" text="Add Meta app credentials and authorise accounts." onClick={() => setActive('Social Accounts')}/>
         <SetupItem icon={Sparkles} title="Configure an AI provider" text="Optional: add Gemini or another supported key." onClick={() => setActive('Settings')}/>
-        <SetupItem icon={MailIcon} title="Configure failure email" text="Optional: receive email only when publishing fails." onClick={() => setActive('Settings')}/>
+        <SetupItem icon={Mail} title="Configure failure email" text="Optional: receive email only when publishing fails." onClick={() => setActive('Settings')}/>
       </section>
       <section className="panel"><div className="panel-heading"><div><h3>Upcoming schedule</h3><p>Your next scheduled content will appear here.</p></div><button className="text-button" onClick={() => setActive('Content Calendar')}>View calendar →</button></div><div className="empty-state"><div className="empty-icon"><CalendarDays size={23}/></div><strong>No scheduled posts yet</strong><span>Create a post and choose a date to see it here.</span><button className="button button-outline button-small" onClick={() => setActive('Create Content')}><Plus size={15}/> Create a post</button></div></section>
     </div>
     <div className="bottom-grid"><div className="panel mini-panel"><div className="mini-icon"><Gauge size={18}/></div><div><strong>System health</strong><span>Live checks become available after backend setup.</span></div><button className="arrow-button" onClick={() => setActive('System Health')}>→</button></div><div className="panel mini-panel"><div className="mini-icon"><HardDrive size={18}/></div><div><strong>Storage monitor</strong><span>Database and media usage will be shown separately.</span></div><button className="arrow-button" onClick={() => setActive('Storage Manager')}>→</button></div></div>
   </>
 }
-function MailIcon({size=18}:{size?:number}) { return <MessageSquareText size={size}/> }
 function Metric({icon:Icon,label,value,note,tone}:{icon:typeof Home;label:string;value:string;note:string;tone:string}) { return <div className="metric-card"><div className={`metric-icon ${tone}`}><Icon size={18}/></div><div className="metric-label">{label}</div><div className="metric-value">{value}</div><div className="metric-note">{note}</div></div> }
 function SetupItem({icon:Icon,title,text,onClick}:{icon:typeof Home;title:string;text:string;onClick:()=>void}) { return <button className="setup-item" onClick={onClick}><div className="setup-icon"><Icon size={17}/></div><div><strong>{title}</strong><span>{text}</span></div><span className="setup-arrow">→</span></button> }
 
