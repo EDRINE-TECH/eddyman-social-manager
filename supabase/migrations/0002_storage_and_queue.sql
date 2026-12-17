@@ -83,8 +83,8 @@ begin
           )
       ) < q.per_account_daily_limit
     order by coalesce(p.scheduled_at, p.created_at), coalesce(p.queue_position, 9223372036854775807), d.created_at
-    for update of d skip locked
     limit greatest(1, least(batch_size, 50))
+    for update of d skip locked
   )
   update public.post_destinations d
   set status = 'publishing', updated_at = now()
