@@ -1,0 +1,9 @@
+# Local development only. Never commit real values.
+# These are deployment bootstrap secrets, not tenant credentials.
+SUPABASE_URL=
+SUPABASE_ANON_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+APP_ENCRYPTION_KEY=
+META_APP_ID=
+META_APP_SECRET=
+META_REDIRECT_URI=
