@@ -6,7 +6,7 @@ export interface Env {
   APP_ALLOWED_ORIGINS?: string
 }
 
-const allowedProviders = new Set(['meta', 'ai_gemini', 'ai_openai_compatible', 'email'])
+const allowedProviders = new Set(['meta', 'supabase_tenant', 'ai_gemini', 'ai_openai_compatible', 'email'])
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
 })
