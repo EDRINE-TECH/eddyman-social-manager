@@ -38,15 +38,14 @@ begin
             where earlier.workspace_id = p.workspace_id
               and earlier.status = 'queued'
               and earlier.queue_position < p.queue_position
-              and earlier_d.status in ('pending','publishing')
+              and (
+                earlier_d.status in ('pending','publishing')
                 or (
-                  earlier.workspace_id = p.workspace_id
-                  and earlier.status = 'queued'
-                  and earlier.queue_position < p.queue_position
-                  and earlier_d.status = 'failed'
+                  earlier_d.status = 'failed'
                   and earlier_d.retry_count < 3
                   and earlier_d.next_attempt_at is not null
                 )
+              )
           )
         )
       )
