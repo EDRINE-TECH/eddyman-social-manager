@@ -219,6 +219,12 @@ async function publishOneDestination(env: Env, workspaceId: string, destinationI
   const platform = account.platform as string;
   const contentType = post.content_type as string;
   const destination = row.destination as string;
+  const mediaRows = (post.post_media || []).slice().sort((a:any,b:any)=>(a.position||0)-(b.position||0));
+  const media = mediaRows.map((item:any)=>Array.isArray(item.media_assets)?item.media_assets[0]:item.media_assets).filter(Boolean);
+  if(platform==='facebook'&&media.some((item:any)=>item.media_type==='image'&&Number(item.file_size)>10*1024*1024))throw new Error('Facebook Page photos must be 10 MB or smaller.');
+  if(platform==='instagram'&&media.some((item:any)=>item.media_type==='image'&&item.mime_type!=='image/jpeg'))throw new Error('Instagram publishing requires JPEG images. Convert PNG, GIF or WebP images to JPEG first.');
+  if(media.some((item:any)=>item.media_type==='video'&&item.mime_type==='video/webm'))throw new Error('Meta publishing does not support WebM video files. Upload an MP4 or MOV video.');
+
   const credentials = await loadMetaIntegration(env, workspaceId);
   const tokens = credentials.account_tokens && typeof credentials.account_tokens === 'object' ? credentials.account_tokens as Record<string,string> : {};
   const token = account.token_reference ? tokens[account.token_reference] : '';
