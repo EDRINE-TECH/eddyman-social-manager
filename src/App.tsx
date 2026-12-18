@@ -204,7 +204,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
   }
   const toggle=(id:string)=>setSelected(old=>old.includes(id)?old.filter(x=>x!==id):[...old,id])
   const toggleMedia=(id:string)=>setSelectedMedia(old=>old.includes(id)?old.filter(x=>x!==id):[...old,id])
-  const publish = async (mode:'now'|'schedule'|'draft') => {
+  const publish = async (mode:'now'|'schedule'|'queue'|'draft') => {
     setBusy(true);setError('')
     try {
       if(mode!=='draft' && selected.length===0) throw new Error('Select at least one Facebook Page or Instagram account.')
@@ -218,7 +218,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
       const destinations=selected.map(id=>({socialAccountId:id,destination:type==='Instagram Reel'?'reel':type==='Instagram Story'?'story':'feed'}))
       const when=mode==='now'?new Date().toISOString():mode==='schedule'?new Date(scheduledAt).toISOString():null
       if(mode==='schedule'&&(!scheduledAt||!Number.isFinite(Date.parse(scheduledAt))||Date.parse(scheduledAt)<=Date.now())) throw new Error('Choose a future date and time.')
-      const created=await apiRequest<{postId:string;destinationIds:string[]}>('/api/workspaces/'+workspaceId+'/posts',{method:'POST',body:JSON.stringify({title,contentType:type==='Text-only'?'text':type==='Single image'?'image':type==='Carousel'?'carousel':type==='Instagram Reel'?'reel':type==='Instagram Story'?'story':'video',caption,category,status:mode==='draft'?'draft':'scheduled',scheduledAt:when,destinations,mediaIds:selectedMedia})})
+      const created=await apiRequest<{postId:string;destinationIds:string[]}>('/api/workspaces/'+workspaceId+'/posts',{method:'POST',body:JSON.stringify({title,contentType:type==='Text-only'?'text':type==='Single image'?'image':type==='Carousel'?'carousel':type==='Instagram Reel'?'reel':type==='Instagram Story'?'story':'video',caption,category,status:mode==='draft'?'draft':mode==='queue'?'queued':'scheduled',scheduledAt:when,destinations,mediaIds:selectedMedia})})
       if(mode==='now'){
         const results=[]
         for(const id of created.destinationIds){
@@ -227,7 +227,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
         }
         const success=results.filter(x=>x.published).length
         notify(success+' destination(s) published; '+(results.length-success)+' need attention.')
-      } else notify(mode==='draft'?'Draft saved.':'Post scheduled in the workspace.')
+      } else notify(mode==='draft'?'Draft saved.':mode==='queue'?'Added to the automatic publishing queue.':'Post scheduled in the workspace.')
       setCaption('');setTitle('');setSelectedMedia([]);setShowPreview(false)
     } catch(e){setError(e instanceof Error?e.message:'Unable to save this post.')}
     finally{setBusy(false)}
@@ -261,6 +261,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
         {scheduledAt&&<p><small>Selected schedule: {new Date(scheduledAt).toLocaleString()}</small></p>}
         <button className="button button-primary full-button" disabled={busy} onClick={()=>void publish('now')}>{busy?'Publishing…':'Confirm and publish now'}</button>
         <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('schedule')}>Confirm and schedule</button>
+        <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('queue')}>Add to automatic queue</button>
         <button className="text-button" onClick={()=>setShowPreview(false)}>Back to edit</button>
       </div>}
       <p className="fine-print">Facebook supports text, image, carousel and video Feed posts. Instagram supports image, carousel, video, Reels and Stories. Facebook Reels and Stories are still being completed.</p>
