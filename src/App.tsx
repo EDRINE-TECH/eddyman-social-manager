@@ -1,5 +1,6 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import IntegrationCredentialForm from './components/IntegrationCredentialForm'
+import { apiRequest } from './lib/api'
 import { useWorkspace } from './components/AuthGate'
 import {
   Activity, BarChart3, Bell, CalendarDays, CheckCircle2, ChevronDown, CircleHelp,
@@ -35,6 +36,12 @@ function App() {
   const [toast, setToast] = useState('')
   const [settingsTab, setSettingsTab] = useState('Connections')
   const workspace = useWorkspace()
+  useEffect(() => {
+    const result = new URLSearchParams(window.location.search).get('meta_connection')
+    if (!result) return
+    notify(result === 'connected' ? 'Meta connected. Your Facebook Pages and linked Instagram accounts are ready.' : result === 'no_accounts' ? 'Meta authorization succeeded, but no eligible Facebook Pages were found.' : 'Meta connection did not complete. Check your Meta app settings and try again.')
+    const cleanUrl = new URL(window.location.href); cleanUrl.searchParams.delete('meta_connection'); window.history.replaceState({}, '', cleanUrl.toString())
+  }, [])
   const [businessName, setBusinessName] = useState(workspace?.name || 'My workspace')
 
   const groups = useMemo(() => [...new Set(navigation.map(n => n.group))], [])
@@ -83,6 +90,7 @@ function App() {
         {active === 'Dashboard' ? <Dashboard stopPublishing={stopPublishing} setStopPublishing={setStopPublishing} setActive={setActive} notify={notify}/> :
           active === 'Settings' ? <SettingsPage settingsTab={settingsTab} setSettingsTab={setSettingsTab} businessName={businessName} setBusinessName={setBusinessName} notify={notify}/> :
           active === 'Create Content' ? <CreatePage notify={notify}/> :
+          active === 'Social Accounts' && workspace ? <SocialAccountsPage workspaceId={workspace.id} notify={notify}/> :
           <ModulePage active={active} setActive={setActive} notify={notify}/>}
       </div>
       {toast && <div className="toast"><CheckCircle2 size={17}/>{toast}</div>}
@@ -165,6 +173,41 @@ function CreatePage({notify}:{notify:(v:string)=>void}) {
   return <><PageHeading eyebrow="CONTENT STUDIO" title="Create content" description="Prepare a post, choose each destination yourself, then preview and schedule it." action={<button className="button button-outline" onClick={()=>notify('Draft saving will be connected to Supabase.')}>Save draft</button>}/>
     <div className="composer-grid"><section className="panel composer-panel"><h3>1. Choose content type</h3><div className="type-grid">{types.map(t=><button key={t} className={type===t?'type-option type-selected':'type-option'} onClick={()=>setType(t)}>{t==='Video'||t.includes('Reel')?<Video size={18}/>:t==='Text-only'?<MessageSquareText size={18}/>:<FileImage size={18}/>}<span>{t}</span></button>)}</div><div className="composer-divider"/><h3>2. Add your media</h3><button className="upload-area" onClick={()=>notify('Media upload will be enabled after Supabase Storage is connected.')}><Upload size={23}/><strong>Click to upload or choose from library</strong><span>Images and videos · File validation will depend on destination requirements</span></button><div className="composer-divider"/><div className="field"><span>Caption</span><textarea rows={6} value={caption} onChange={e=>setCaption(e.target.value)} placeholder="Write your caption here…"/></div><div className="field"><span>Hashtags</span><input placeholder="#YourBrand #YourTopic"/></div><div className="ai-suggest"><Sparkles size={17}/><div><strong>AI caption assistant</strong><span>Generate, rewrite or suggest hashtags using your configured provider.</span></div><button onClick={()=>notify('Connect an AI provider in Settings to use this assistant.')}>Use AI</button></div></section>
     <section className="panel destination-panel"><h3>3. Select destinations</h3><p className="helper-text">You choose the platform and destination. AI cannot select these for you.</p><div className="destination-list">{destinations.map(d=><button key={d} className={targets.includes(d)?'destination selected-destination':'destination'} onClick={()=>toggle(d)}><span className={d.startsWith('Facebook')?'destination-icon fb-small':'destination-icon ig-small'}>{d.startsWith('Facebook')?<Facebook size={17}/>:<Instagram size={17}/>}</span><span>{d}</span><span className="checkmark">{targets.includes(d)?'✓':'+'}</span></button>)}</div><div className="composer-divider"/><h3>4. Publishing option</h3><button className="schedule-choice selected-choice"><Clock3 size={17}/><span><strong>Schedule for later</strong><small>Choose a date and time in the calendar.</small></span></button><button className="schedule-choice" onClick={()=>notify('Queue insertion will be enabled with the publishing backend.')}><Zap size={17}/><span><strong>Add to automatic queue</strong><small>Use your configured queue limits.</small></span></button><button className="button button-primary full-button" onClick={()=>notify(targets.length?'Post preview and scheduling will be enabled after backend setup.':'Select at least one destination.')}>Preview post <span>→</span></button><p className="fine-print">Platform format checks will run separately for each selected destination.</p></section></div>
+  </>
+}
+
+
+function SocialAccountsPage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>void}) {
+  const [accounts,setAccounts] = useState<Array<{id:string;platform:string;external_account_id:string;account_name:string;account_type:string|null;status:string}>>([])
+  const [loading,setLoading] = useState(true)
+  const [connecting,setConnecting] = useState(false)
+  const [error,setError] = useState('')
+  const refresh = async () => {
+    setLoading(true); setError('')
+    try { setAccounts(await apiRequest<typeof accounts>(`/api/workspaces/${workspaceId}/social-accounts`)) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Unable to load social accounts.') }
+    finally { setLoading(false) }
+  }
+  useEffect(() => { void refresh() }, [workspaceId])
+  const connect = async () => {
+    setConnecting(true); setError('')
+    try {
+      const result = await apiRequest<{authorizationUrl:string}>(`/api/workspaces/${workspaceId}/meta/connect`, {method:'POST'})
+      window.location.assign(result.authorizationUrl)
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'Unable to start Meta authorization.'
+      setError(message); notify(message); setConnecting(false)
+    }
+  }
+  return <>
+    <PageHeading eyebrow="CHANNEL CONNECTIONS" title="Social accounts" description="Connect Facebook Pages and Instagram professional accounts you are authorised to publish to." action={<button className="button button-primary" onClick={connect} disabled={connecting}><Facebook size={16}/>{connecting?'Connecting…':'Connect Meta account'}</button>}/>
+    <div className="panel" style={{padding:24}}>
+      <div className="panel-heading"><div><h3>Connected destinations</h3><p>Accounts are discovered from the Meta profile you authorise.</p></div><button className="button button-outline button-small" onClick={()=>void refresh()} disabled={loading}>Refresh</button></div>
+      {error&&<div className="auth-error">{error}</div>}
+      {loading?<div className="empty-state"><div className="spinner"/><span>Loading connected accounts…</span></div>:accounts.length===0?<div className="empty-state"><div className="empty-icon"><Users size={23}/></div><strong>No social accounts connected yet</strong><span>Save your Meta App ID, App Secret and callback URL in Settings, then connect your account.</span><button className="button button-outline button-small" onClick={()=>notify('Open Settings → Connections and save your Meta developer app details.')}>Meta setup guidance</button></div>:
+        <div className="destination-list">{accounts.map(account=><div className="destination" key={account.id}><span className={account.platform==='facebook'?'destination-icon fb-small':'destination-icon ig-small'}>{account.platform==='facebook'?<Facebook size={17}/>:<Instagram size={17}/>}</span><span><strong>{account.account_name}</strong><small>{account.platform==='facebook'?'Facebook Page':'Instagram professional account'} · {account.status}</small></span><span className="tag tag-success">{account.status}</span></div>)}</div>}
+    </div>
+    <div className="inline-note" style={{marginTop:16}}><ShieldCheck size={16}/> Meta tokens are stored encrypted on the server and are never sent to the browser. Instagram consumer accounts are not supported by this connection method.</div>
   </>
 }
 
