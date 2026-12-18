@@ -275,7 +275,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const redirectUri = String(credentials.redirect_uri || '')
     const version = String(credentials.api_version || 'v27.0')
     if (!appId || !String(credentials.app_secret || '') || !redirectUri || !/^https:\/\//.test(redirectUri)) return fail('Save the Meta App ID, App Secret and exact HTTPS OAuth callback URL in Settings first.')
-    if (!/^v\\d+\\.\\d+$/.test(version)) return fail('Use a valid Meta Graph API version such as v27.0.')
+    if (!/^v\d+\.\d+$/.test(version)) return fail('Use a valid Meta Graph API version such as v27.0.')
     const state = `${crypto.randomUUID()}.${crypto.randomUUID()}`
     const stored = await supabaseFetch(env, 'meta_oauth_states', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ state_hash: await sha256(state), workspace_id: workspaceId, user_id: user.id, redirect_uri: redirectUri, expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString() }) })
     if (!stored.ok) return fail('Unable to start secure Meta authorization.', 502)
