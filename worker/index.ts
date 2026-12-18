@@ -230,8 +230,6 @@ async function publishOneDestination(env: Env, workspaceId: string, destinationI
   const token = account.token_reference ? tokens[account.token_reference] : '';
   if (!token) throw new Error('No saved access token. Reconnect this social account.');
   const version = String(credentials.api_version || 'v27.0');
-  const mediaRows = (post.post_media || []).slice().sort((a:any,b:any)=>(a.position||0)-(b.position||0));
-  const media = mediaRows.map((item:any)=>Array.isArray(item.media_assets)?item.media_assets[0]:item.media_assets).filter(Boolean);
   let result: Record<string, unknown>;
   const caption = row.platform_caption || post.caption || '';
   const urls = await Promise.all(media.map((item:any)=>signedMediaUrl(env,item.storage_path)));
