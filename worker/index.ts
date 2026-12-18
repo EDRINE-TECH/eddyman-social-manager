@@ -344,7 +344,8 @@ async function recoverStalePublishing(env:Env){
   const rows=await response.json() as Array<{id:string;workspace_id:string;post_id:string}>;
   for(const item of rows){
     const message='Publishing was interrupted and Meta may or may not have accepted the post. Check the destination on Facebook or Instagram before manually retrying.';
-    await supabaseFetch(env,`post_destinations?id=eq.${item.id}&workspace_id=eq.${item.workspace_id}&status=eq.publishing`,{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({status:'failed',next_attempt_at:null,error_code:'unknown_outcome',error_message:message,updated_at:new Date().toISOString()})});
+    const recovered=await supabaseFetch(env,`post_destinations?id=eq.${item.id}&workspace_id=eq.${item.workspace_id}&status=eq.publishing`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({status:'failed',next_attempt_at:null,error_code:'unknown_outcome',error_message:message,updated_at:new Date().toISOString()})});
+    if(!recovered.ok||(await recovered.json() as unknown[]).length===0)continue;
     await supabaseFetch(env,'publishing_attempts',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({destination_id:item.id,workspace_id:item.workspace_id,attempt_number:await nextAttemptNumber(env,item.id),outcome:'permanent_failure',error_code:'unknown_outcome',error_message:message})});
     const title='Publishing outcome needs checking';
     await supabaseFetch(env,'notification_events',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({workspace_id:item.workspace_id,kind:'publishing_uncertain',title,message})});
