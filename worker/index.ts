@@ -56,6 +56,15 @@ async function isWorkspaceAdmin(env: Env, workspaceId: string, userId: string) {
   return rows.some(row => row.role === 'owner' || row.role === 'admin')
 }
 
+
+async function isWorkspaceEditor(env: Env, workspaceId: string, userId: string) {
+  const query = `workspace_members?select=role&workspace_id=eq.${encodeURIComponent(workspaceId)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`
+  const response = await supabaseFetch(env, query)
+  if (!response.ok) return false
+  const rows = await response.json() as Array<{ role: string }>
+  return rows.some(row => ['owner', 'admin', 'editor'].includes(row.role))
+}
+
 function decodeKey(value: string) {
   const normalized = value.trim()
   const bytes = /^[0-9a-f]{64}$/i.test(normalized)
@@ -113,6 +122,60 @@ async function handle(request: Request, env: Env): Promise<Response> {
       return fail('Workspace was created but default publishing settings could not be created.', 502)
     }
     return json({ workspace_id: workspace.id, role: 'owner', workspaces: workspace }, 201)
+  }
+
+
+  const workspaceResource = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/(social-accounts|posts)$/i)
+  if (workspaceResource) {
+    const [, workspaceId, resourceName] = workspaceResource
+    if (request.method === 'GET') {
+      const membership = await supabaseFetch(env, `workspace_members?select=workspace_id&workspace_id=eq.${workspaceId}&user_id=eq.${encodeURIComponent(user.id)}&limit=1`)
+      if (!membership.ok || (await membership.json() as unknown[]).length === 0) return fail('Workspace access required.', 403)
+      if (resourceName === 'social-accounts') {
+        const response = await supabaseFetch(env, `social_accounts?select=id,platform,external_account_id,account_name,account_type,status,created_at&workspace_id=eq.${workspaceId}&order=platform.asc,account_name.asc`)
+        if (!response.ok) return fail('Unable to load connected social accounts.', 502)
+        return json(await response.json())
+      }
+      const response = await supabaseFetch(env, `posts?select=*,post_destinations(id,social_account_id,destination,status,platform_caption,error_message,published_at)&workspace_id=eq.${workspaceId}&order=created_at.desc&limit=100`)
+      if (!response.ok) return fail('Unable to load workspace posts.', 502)
+      return json(await response.json())
+    }
+    if (resourceName === 'posts' && request.method === 'POST') {
+      if (!await isWorkspaceEditor(env, workspaceId, user.id)) return fail('Workspace editor access required.', 403)
+      let body: {
+        title?: string; contentType?: string; caption?: string; hashtags?: string[];
+        category?: string; status?: string; scheduledAt?: string | null;
+        destinations?: Array<{ socialAccountId: string; destination: string; caption?: string }>
+      }
+      try { body = await request.json() as typeof body } catch { return fail('Invalid JSON body.') }
+      const contentType = body.contentType || 'text'
+      const status = body.status || 'draft'
+      const allowedTypes = ['text','image','carousel','video','reel','story']
+      const allowedStatuses = ['draft','scheduled','queued']
+      if (!allowedTypes.includes(contentType)) return fail('Unsupported content type.')
+      if (!allowedStatuses.includes(status)) return fail('Posts can only be created as drafts, scheduled posts or queued posts.')
+      if (typeof body.caption !== 'string' || body.caption.length > 2200) return fail('Caption is required and must be 2,200 characters or fewer.')
+      const destinations = Array.isArray(body.destinations) ? body.destinations : []
+      if (destinations.length > 20) return fail('A post can have at most 20 destinations.')
+      if (status !== 'draft' && destinations.length === 0) return fail('Select at least one destination before scheduling or queueing.')
+      if (status === 'scheduled' && (!body.scheduledAt || !Number.isFinite(Date.parse(body.scheduledAt)))) return fail('Choose a valid scheduled date and time.')
+      if (destinations.some(d => !d.socialAccountId || !['feed','story','reel'].includes(d.destination))) return fail('One or more destinations are invalid.')
+      const response = await supabaseFetch(env, 'rpc/create_workspace_post', {
+        method: 'POST',
+        body: JSON.stringify({
+          p_workspace_id: workspaceId, p_user_id: user.id, p_title: body.title || '',
+          p_content_type: contentType, p_caption: body.caption, p_hashtags: Array.isArray(body.hashtags) ? body.hashtags.slice(0,30) : [],
+          p_category: body.category || '', p_status: status, p_scheduled_at: body.scheduledAt || null,
+          p_destinations: destinations.map(d => ({ social_account_id: d.socialAccountId, destination: d.destination, caption: d.caption || null }))
+        })
+      })
+      if (!response.ok) {
+        const detail = await response.text()
+        return fail(detail.includes('selected social account') ? 'A selected social account is disconnected or does not belong to this workspace.' : 'Unable to save this post. Check the selected destinations and database migration.', 400)
+      }
+      const postId = await response.json() as string
+      return json({ saved: true, postId, status }, 201)
+    }
   }
 
   const match = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/integrations\/([a-z0-9_-]+)$/i)
