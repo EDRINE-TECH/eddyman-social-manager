@@ -49,7 +49,7 @@ The Worker includes a five-minute Cron Trigger and a server-side queue processor
 **The scheduler is deliberately disabled by default.** Leave the Worker variable `SCHEDULER_ENABLED` unset or set to `false` until a real deployment has completed live Meta tests. Only then set it to `true` in Cloudflare Worker variables. Scheduled posts will remain saved while the flag is off. The dashboard emergency stop is stored in Supabase and is checked by the queue claim function.
 
 The current publishing adapters support:
-- Facebook Pages: text Feed posts, single-image Feed posts, image carousels, and video Feed posts.
+- Facebook Pages: text Feed posts, single-image Feed posts, image carousels, video Feed posts, and Reels.
 - Instagram professional accounts: single-image Feed posts, image carousels, Feed videos, Reels, and image/video Stories.
 
 Facebook Page Reels and Facebook Page Stories are not yet enabled. Live publishing has not been tested against a connected production Meta app; Meta permissions, app review, media processing, and account eligibility must be verified before relying on it. Manual publish is available once deployed and configured.
