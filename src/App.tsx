@@ -92,6 +92,7 @@ function App() {
           active === 'Create Content' && workspace ? <CreatePage workspaceId={workspace.id} notify={notify}/> :
           active === 'Social Accounts' && workspace ? <SocialAccountsPage workspaceId={workspace.id} notify={notify}/> :
           active === 'Publishing History' && workspace ? <PublishingHistoryPage workspaceId={workspace.id} notify={notify}/> :
+          active === 'Media Library' && workspace ? <MediaLibraryPage workspaceId={workspace.id} notify={notify}/> :
           <ModulePage active={active} setActive={setActive} notify={notify}/>}
       </div>
       {toast && <div className="toast"><CheckCircle2 size={17}/>{toast}</div>}
@@ -311,6 +312,29 @@ function SocialAccountsPage({workspaceId,notify}:{workspaceId:string;notify:(v:s
   </>
 }
 
+
+
+function MediaLibraryPage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>void}) {
+  type Media={id:string;file_name:string;mime_type:string;file_size:number;media_type:string;category:string|null;created_at:string}
+  const [items,setItems]=useState<Media[]>([])
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState('')
+  const refresh=async()=>{setLoading(true);setError('');try{setItems(await apiRequest<Media[]>('/api/workspaces/'+workspaceId+'/media'))}catch(e){setError(e instanceof Error?e.message:'Unable to load media library.')}finally{setLoading(false)}}
+  useEffect(()=>{void refresh()},[workspaceId])
+  const remove=async(item:Media)=>{if(!window.confirm('Permanently delete '+item.file_name+'?'))return;try{await apiRequest('/api/workspaces/'+workspaceId+'/media/'+item.id,{method:'DELETE'});notify('Media deleted.');await refresh()}catch(e){setError(e instanceof Error?e.message:'Unable to delete media.')}}
+  return <>
+    <PageHeading eyebrow="CONTENT ASSETS" title="Media library" description="Your uploaded media is private and retained until you manually delete it. Files used by posts are protected." action={<button className="button button-outline" onClick={()=>void refresh()}>Refresh library</button>}/>
+    {error&&<div className="auth-error">{error}</div>}
+    <div className="panel" style={{padding:22}}>
+      {loading?<div className="empty-state"><span>Loading media…</span></div>:items.length===0?<div className="empty-state"><strong>No media uploaded</strong><span>Upload images in Create Content. Uploaded files will be available here for reuse.</span></div>:
+      <div className="destination-list">{items.map(item=><div className="destination" key={item.id}>
+        <span className="destination-icon"><FileImage size={18}/></span><span><strong>{item.file_name}</strong><small>{item.mime_type} · {(item.file_size/1024/1024).toFixed(2)} MB · {item.category||'Uncategorised'}</small><small>Uploaded {new Date(item.created_at).toLocaleString()}</small></span>
+        <button className="text-button" onClick={()=>void remove(item)}>Delete</button>
+      </div>)}</div>}
+    </div>
+    <div className="inline-note" style={{marginTop:14}}>Files referenced by existing posts cannot be deleted until those post references are removed. Deleting a post's history does not automatically delete its media.</div>
+  </>
+}
 
 function PublishingHistoryPage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>void}) {
   type Post={id:string;title:string|null;caption:string;content_type:string;status:string;created_at:string;scheduled_at:string|null;post_destinations:Array<{id:string;destination:string;status:string;platform_caption:string|null;error_message:string|null;external_post_id:string|null;published_at:string|null;social_accounts?:{platform:string;account_name:string}|null}>}
