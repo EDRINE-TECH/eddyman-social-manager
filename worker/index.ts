@@ -362,7 +362,9 @@ async function handle(request: Request, env: Env): Promise<Response> {
           return fail('Unable to attach selected media to the post.', 502)
         }
       }
-      return json({ saved: true, postId, status }, 201)
+      const destinationRows = await supabaseFetch(env, `post_destinations?select=id&post_id=eq.${postId}&workspace_id=eq.${workspaceId}&order=created_at.asc`)
+      const destinationIds = destinationRows.ok ? (await destinationRows.json() as Array<{id:string}>).map(item => item.id) : []
+      return json({ saved: true, postId, status, destinationIds }, 201)
     }
   }
 
