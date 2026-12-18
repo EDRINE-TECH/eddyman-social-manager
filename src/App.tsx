@@ -365,7 +365,7 @@ function PublishingHistoryPage({workspaceId,notify}:{workspaceId:string;notify:(
         <div style={{flex:'1 1 220px'}}><strong>{post.title||post.caption.slice(0,90)||'Untitled post'}</strong><small>{post.content_type} · {post.status} · {new Date(post.created_at).toLocaleString()}</small>
           {(post.post_destinations||[]).map(d=><div key={d.id} style={{marginTop:8}}><small>{d.social_accounts?.platform||'Platform'} · {d.social_accounts?.account_name||'Account'} · {d.destination} · <strong>{d.status}</strong></small>{d.error_message&&<small>{d.error_message}</small>}{d.published_at&&<small>Published: {new Date(d.published_at).toLocaleString()}</small>}</div>)}
         </div><button className="text-button" onClick={()=>void remove(post)}>Delete history</button>
-      </div>)}</div>}
+      </div>)}</div>}{posts.length>0&&posts.length%100===0&&<button className="button button-outline" onClick={()=>void loadMore()}>Load more history</button>}
     </div>
     <div className="inline-note" style={{marginTop:14}}>Deleting a history record does not delete its uploaded media. Media must be deleted separately from the Media Library.</div>
   </>
