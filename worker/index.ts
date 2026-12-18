@@ -352,7 +352,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
         if (!response.ok) return fail('Unable to load connected social accounts.', 502)
         return json(await response.json())
       }
-      const response = await supabaseFetch(env, `posts?select=*,post_destinations(id,social_account_id,destination,status,platform_caption,error_message,published_at)&workspace_id=eq.${workspaceId}&order=created_at.desc&limit=100`)
+      const response = await supabaseFetch(env, `posts?select=*,post_destinations(id,social_account_id,destination,status,platform_caption,error_message,error_code,external_post_id,published_at,retry_count,social_accounts(platform,account_name))&workspace_id=eq.${workspaceId}&order=created_at.desc&limit=100`)
       if (!response.ok) return fail('Unable to load workspace posts.', 502)
       return json(await response.json())
     }
@@ -482,6 +482,16 @@ async function handle(request: Request, env: Env): Promise<Response> {
       await supabaseFetch(env, `posts?id=eq.${item.post_id}&workspace_id=eq.${workspaceId}`, { method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({status:'failed',updated_at:new Date().toISOString()}) });
       return json({published:false,error:message,retryable:!permanent&&retryCount<3}, permanent?422:502);
     }
+  }
+
+
+  const deletePost = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/posts\/([0-9a-f-]+)$/i);
+  if (deletePost && request.method === 'DELETE') {
+    const [, workspaceId, postId] = deletePost;
+    if (!await isWorkspaceAdmin(env, workspaceId, user.id)) return fail('Workspace administrator access required.', 403);
+    const removed = await supabaseFetch(env, `posts?id=eq.${postId}&workspace_id=eq.${workspaceId}`, { method:'DELETE', headers:{Prefer:'return=minimal'} });
+    if (!removed.ok) return fail('Unable to delete this post history record.', 502);
+    return json({deleted:true,mediaRetained:true});
   }
 
   const disconnectAccount = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/social-accounts\/([0-9a-f-]+)$/i)
