@@ -451,6 +451,25 @@ async function handle(request: Request, env: Env): Promise<Response> {
     }
   }
 
+
+  const deleteMedia = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/media\/([0-9a-f-]+)$/i);
+  if (deleteMedia && request.method === 'DELETE') {
+    const [, workspaceId, mediaId] = deleteMedia;
+    if (!await isWorkspaceEditor(env, workspaceId, user.id)) return fail('Workspace editor access required.', 403);
+    const found = await supabaseFetch(env, `media_assets?select=id,storage_path&workspace_id=eq.${workspaceId}&id=eq.${mediaId}&limit=1`);
+    if (!found.ok) return fail('Unable to find this media file.', 502);
+    const files = await found.json() as Array<{id:string;storage_path:string}>;
+    if (!files[0]) return fail('Media file not found.', 404);
+    const references = await supabaseFetch(env, `post_media?select=post_id&media_id=eq.${mediaId}`);
+    if (!references.ok) return fail('Unable to check media usage.', 502);
+    if ((await references.json() as unknown[]).length > 0) return fail('This media is attached to one or more posts. Remove those post references first; shared media is protected.', 409);
+    const removed = await storageRequest(env, `object/workspace-media/${files[0].storage_path.split('/').map(encodeURIComponent).join('/')}`, { method:'DELETE' });
+    if (!removed.ok && removed.status !== 404) return fail('Unable to delete the stored media file.', 502);
+    const record = await supabaseFetch(env, `media_assets?id=eq.${mediaId}&workspace_id=eq.${workspaceId}`, { method:'DELETE', headers:{Prefer:'return=minimal'} });
+    if (!record.ok) return fail('File was removed from storage but its media record could not be deleted.', 502);
+    return json({deleted:true});
+  }
+
   const publishRoute = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/destinations\/([0-9a-f-]+)\/publish$/i);
   if (publishRoute && request.method === 'POST') {
     const [, workspaceId, destinationId] = publishRoute;
