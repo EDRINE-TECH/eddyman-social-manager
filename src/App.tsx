@@ -3,7 +3,7 @@ import IntegrationCredentialForm from './components/IntegrationCredentialForm'
 import { useWorkspace } from './components/AuthGate'
 import {
   Activity, BarChart3, Bell, CalendarDays, CheckCircle2, ChevronDown, CircleHelp,
-  Clock3, Cloud, FileImage, Gauge, Globe2, Home, Instagram, Mail, Menu,
+  Clock3, FileImage, Gauge, Globe2, Home, Instagram, Mail, Menu,
   MessageSquareText, Plus, Settings, ShieldCheck, Sparkles, SquarePen,
   Upload, Users, Video, X, Zap, Facebook, Database, HardDrive
 } from 'lucide-react'
