@@ -119,12 +119,13 @@ async function handleMetaCallback(request: Request, env: Env) {
   const finish = (result: string) => Response.redirect(`${publicUrl || url.origin}/?meta_connection=${encodeURIComponent(result)}`, 302)
   if (!state || !code) return finish('failed')
   const stateHash = await sha256(state)
-  const lookup = await supabaseFetch(env, `meta_oauth_states?select=id,workspace_id,user_id,redirect_uri,expires_at&state_hash=eq.${stateHash}&limit=1`)
-  if (!lookup.ok) return finish('failed')
-  const rows = await lookup.json() as Array<{id:string;workspace_id:string;user_id:string;redirect_uri:string;expires_at:string}>
+  const claim = await supabaseFetch(env, `meta_oauth_states?select=id,workspace_id,user_id,redirect_uri,expires_at&state_hash=eq.${stateHash}&expires_at=gt.${encodeURIComponent(new Date().toISOString())}`, {
+    method: 'DELETE', headers: { Prefer: 'return=representation' }
+  })
+  if (!claim.ok) return finish('failed')
+  const rows = await claim.json() as Array<{id:string;workspace_id:string;user_id:string;redirect_uri:string;expires_at:string}>
   const record = rows[0]
-  if (!record || Date.parse(record.expires_at) <= Date.now()) return finish('expired')
-  await supabaseFetch(env, `meta_oauth_states?id=eq.${record.id}`, { method: 'DELETE' })
+  if (!record) return finish('expired')
   try {
     const credentials = await loadMetaIntegration(env, record.workspace_id)
     const appId = String(credentials.app_id || '')
@@ -273,9 +274,11 @@ async function handle(request: Request, env: Env): Promise<Response> {
     try { credentials = await loadMetaIntegration(env, workspaceId) } catch (error) { return fail(error instanceof Error ? error.message : 'Meta is not configured.', 400) }
     const appId = String(credentials.app_id || '')
     const redirectUri = String(credentials.redirect_uri || '')
+    if (!env.APP_PUBLIC_URL || !/^https:\/\//.test(env.APP_PUBLIC_URL)) return fail('Set APP_PUBLIC_URL to your deployed HTTPS frontend URL in Cloudflare Worker variables first.')
     const version = String(credentials.api_version || 'v27.0')
     if (!appId || !String(credentials.app_secret || '') || !redirectUri || !/^https:\/\//.test(redirectUri)) return fail('Save the Meta App ID, App Secret and exact HTTPS OAuth callback URL in Settings first.')
     if (!/^v\d+\.\d+$/.test(version)) return fail('Use a valid Meta Graph API version such as v27.0.')
+    await supabaseFetch(env, `meta_oauth_states?expires_at=lt.${encodeURIComponent(new Date().toISOString())}`, { method: 'DELETE' })
     const state = `${crypto.randomUUID()}.${crypto.randomUUID()}`
     const stored = await supabaseFetch(env, 'meta_oauth_states', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ state_hash: await sha256(state), workspace_id: workspaceId, user_id: user.id, redirect_uri: redirectUri, expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString() }) })
     if (!stored.ok) return fail('Unable to start secure Meta authorization.', 502)
