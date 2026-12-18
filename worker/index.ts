@@ -107,7 +107,9 @@ async function graphGet(version: string, path: string, params: Record<string, st
   const data = await response.json() as Record<string, unknown>
   if (!response.ok || data.error) {
     const error = data.error as { message?: string } | undefined
-    throw new Error(error?.message || 'Meta Graph API request failed.')
+    const exception = new Error(error?.message || 'Meta Graph API request failed.') as Error & { code?: string }
+    exception.code = error?.code ? String(error.code) : undefined
+    throw exception
   }
   return data
 }
@@ -334,7 +336,7 @@ async function processScheduledQueue(env: Env) {
       const permanent=['10','100','190','200','368','551'].includes(code) || /not enabled|requires one image|supports Facebook|unsupported|no saved access token|not found|missing its account/i.test(message);
       const retryCount=permanent?item.retry_count:Math.min(item.retry_count+1,3);
       const outcome=permanent?'permanent_failure':'temporary_failure';
-      const nextAttemptAt=permanent||retryCount>=3?null:new Date(Date.now()+Math.min(60*Math.pow(2,retryCount-1),60)*60*1000).toISOString();
+      const nextAttemptAt=permanent||retryCount>=3?null:new Date(Date.now()+Math.min(5*Math.pow(3,retryCount-1),60)*60*1000).toISOString();
       await supabaseFetch(env,`post_destinations?id=eq.${item.id}&workspace_id=eq.${item.workspace_id}`,{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({status:'failed',retry_count:retryCount,next_attempt_at:nextAttemptAt,error_code:code|| (permanent?'permanent':'temporary'),error_message:message.slice(0,1000),updated_at:new Date().toISOString()})});
       await supabaseFetch(env,'publishing_attempts',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({destination_id:item.id,workspace_id:item.workspace_id,attempt_number:attemptNumber,outcome,error_code:code||null,error_message:message.slice(0,1000)})});
       if(permanent||retryCount>=3) await supabaseFetch(env,'notification_events',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({workspace_id:item.workspace_id,kind:'publishing_failed',title:'Post could not be published',message:message.slice(0,500)})});
@@ -570,10 +572,11 @@ async function handle(request: Request, env: Env): Promise<Response> {
       const permanent = /not enabled|requires one image|supports Facebook|unsupported|no saved access token|not found|missing its account/i.test(message);
       const retryCount = permanent ? item.retry_count : Math.min(item.retry_count + 1, 3);
       const outcome = permanent ? 'permanent_failure' : 'temporary_failure';
-      const nextAttemptAt = permanent || retryCount >= 3 ? null : new Date(Date.now() + Math.min(60 * 2 ** (retryCount-1), 60) * 1000).toISOString();
+      const nextAttemptAt = permanent || retryCount >= 3 ? null : new Date(Date.now() + Math.min(5 * 3 ** (retryCount-1), 60) * 60 * 1000).toISOString();
       await supabaseFetch(env, `post_destinations?id=eq.${destinationId}&workspace_id=eq.${workspaceId}`, { method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({status:'failed',retry_count:retryCount,next_attempt_at:nextAttemptAt,error_message:message.slice(0,1000),error_code:permanent?'permanent':'temporary',updated_at:new Date().toISOString()}) });
       await supabaseFetch(env, 'publishing_attempts', { method:'POST', headers:{Prefer:'return=minimal'}, body:JSON.stringify({destination_id:destinationId,workspace_id:workspaceId,attempt_number:attemptNumber,outcome,error_message:message.slice(0,1000),error_code:permanent?'permanent':'temporary'}) });
       await updateParentPostStatus(env,workspaceId,item.post_id);
+      if(permanent||retryCount>=3) await supabaseFetch(env,'notification_events',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({workspace_id:workspaceId,kind:'publishing_failed',title:'Post could not be published',message:message.slice(0,500)})});
       return json({published:false,error:message,retryable:!permanent&&retryCount<3}, permanent?422:502);
     }
   }
