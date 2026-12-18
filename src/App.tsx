@@ -87,7 +87,7 @@ function App() {
       </header>
 
       <div className="page-content">
-        {active === 'Dashboard' ? <Dashboard stopPublishing={stopPublishing} setStopPublishing={setStopPublishing} setActive={setActive} notify={notify}/> :
+        {active === 'Dashboard' ? <Dashboard workspaceId={workspace?.id||''} stopPublishing={stopPublishing} setStopPublishing={setStopPublishing} setActive={setActive} notify={notify}/> :
           active === 'Settings' ? <SettingsPage settingsTab={settingsTab} setSettingsTab={setSettingsTab} businessName={businessName} setBusinessName={setBusinessName} notify={notify}/> :
           active === 'Create Content' && workspace ? <CreatePage workspaceId={workspace.id} notify={notify}/> :
           active === 'Social Accounts' && workspace ? <SocialAccountsPage workspaceId={workspace.id} notify={notify}/> :
@@ -104,9 +104,12 @@ function PageHeading({ eyebrow, title, description, action }: { eyebrow: string;
   return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</div>
 }
 
-function Dashboard({ stopPublishing, setStopPublishing, setActive, notify }: { stopPublishing: boolean; setStopPublishing: (v:boolean)=>void; setActive:(v:Section)=>void; notify:(v:string)=>void }) {
+function Dashboard({ workspaceId, stopPublishing, setStopPublishing, setActive, notify }: { workspaceId:string; stopPublishing: boolean; setStopPublishing: (v:boolean)=>void; setActive:(v:Section)=>void; notify:(v:string)=>void }) {
+  const [queue,setQueue]=useState<{automatic_enabled:boolean;emergency_stop:boolean;shared_daily_limit:number;per_account_daily_limit:number;publishing_days:number[];timezone:string}>({automatic_enabled:false,emergency_stop:false,shared_daily_limit:3,per_account_daily_limit:2,publishing_days:[1,2,3,4,5],timezone:'Africa/Kampala'})
+  useEffect(()=>{if(!workspaceId)return;void apiRequest<typeof queue>('/api/workspaces/'+workspaceId+'/queue-settings').then(value=>{setQueue(value);setStopPublishing(value.emergency_stop)}).catch(()=>{})},[workspaceId])
+  const toggleEmergency=async()=>{const next=!stopPublishing;const updated={...queue,emergency_stop:next};setQueue(updated);setStopPublishing(next);try{await apiRequest('/api/workspaces/'+workspaceId+'/queue-settings',{method:'PUT',body:JSON.stringify(updated)});notify(next?'Emergency stop enabled. Automatic publishing is paused.':'Emergency stop lifted. Automatic publishing may resume.')}catch(e){setQueue(queue);setStopPublishing(!next);notify(e instanceof Error?e.message:'Unable to update emergency stop.')}}
   return <>
-    <PageHeading eyebrow="OVERVIEW" title="Good evening, Administrator" description="Your social publishing workspace at a glance." action={<button className={`button ${stopPublishing ? 'button-danger' : 'button-outline'}`} onClick={() => { setStopPublishing(!stopPublishing); notify(stopPublishing ? 'Automatic publishing stop lifted.' : 'Emergency stop enabled. Automatic publishing is paused.') }}><Zap size={16}/>{stopPublishing ? 'Resume publishing' : 'Emergency stop'}</button>}/>
+    <PageHeading eyebrow="OVERVIEW" title="Good evening, Administrator" description="Your social publishing workspace at a glance." action={<button className={`button ${stopPublishing ? 'button-danger' : 'button-outline'}`} onClick={()=>void toggleEmergency()}><Zap size={16}/>{stopPublishing ? 'Resume publishing' : 'Emergency stop'}</button>}/>
     <div className="welcome-banner"><div className="welcome-copy"><div className="banner-kicker"><Sparkles size={14}/> YOUR SOCIAL WORKSPACE</div><h2>Plan smarter. Publish consistently.</h2><p>Connect your social accounts and complete setup to start managing your content from one place.</p><button className="button button-white" onClick={() => setActive('Social Accounts')}>Connect social accounts <span>→</span></button></div><div className="banner-art"><div className="art-ring ring-one"/><div className="art-ring ring-two"/><div className="social-orb fb"><Facebook size={27}/></div><div className="social-orb ig"><Instagram size={27}/></div><div className="social-orb spark"><Sparkles size={23}/></div></div></div>
     {stopPublishing && <div className="warning-strip"><Zap size={17}/><div><strong>Emergency stop is active</strong><span>Automatic queue publishing is paused. Your scheduled posts remain saved.</span></div></div>}
     <div className="metric-grid">
