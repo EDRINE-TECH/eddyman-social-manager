@@ -262,7 +262,7 @@ async function publishOneDestination(env: Env, workspaceId: string, destinationI
     } else if (contentType === 'carousel' && media.length >= 2 && media.length <= 10 && media.every((item:any)=>item.media_type==='image')) {
       const photoIds:string[]=[];
       for (const imageUrl of urls) {
-        const uploaded=await graphPost(version,account.external_account_id + '/photos',{url:imageUrl,published:'false',access_token:token});
+        const uploaded=await graphPost(version,account.external_account_id + '/photos',{url:imageUrl,published:'false',temporary:'true',access_token:token});
         if(!uploaded.id)throw new Error('Facebook did not return an unpublished photo ID.');
         photoIds.push(String(uploaded.id));
       }
