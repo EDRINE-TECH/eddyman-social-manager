@@ -387,6 +387,34 @@ async function handle(request: Request, env: Env): Promise<Response> {
   }
 
 
+
+  const queueSettingsRoute = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/queue-settings$/i);
+  if (queueSettingsRoute) {
+    const workspaceId=queueSettingsRoute[1];
+    if(request.method==='GET'){
+      const member=await supabaseFetch(env,`workspace_members?select=workspace_id&workspace_id=eq.${workspaceId}&user_id=eq.${encodeURIComponent(user.id)}&limit=1`);
+      if(!member.ok||(await member.json() as unknown[]).length===0)return fail('Workspace access required.',403);
+      const response=await supabaseFetch(env,`queue_settings?workspace_id=eq.${workspaceId}&limit=1`);
+      if(!response.ok)return fail('Unable to load queue settings.',502);
+      const rows=await response.json() as Array<Record<string,unknown>>;
+      return json(rows[0]||{automatic_enabled:false,emergency_stop:false,shared_daily_limit:3,per_account_daily_limit:2,publishing_days:[1,2,3,4,5],timezone:'Africa/Kampala'});
+    }
+    if(request.method==='PUT'){
+      if(!await isWorkspaceAdmin(env,workspaceId,user.id))return fail('Workspace administrator access required.',403);
+      let body:Record<string,unknown>;
+      try{body=await request.json() as Record<string,unknown>}catch{return fail('Invalid JSON body.')}
+      const shared=Number(body.shared_daily_limit),perAccount=Number(body.per_account_daily_limit);
+      const days=Array.isArray(body.publishing_days)?body.publishing_days.map(Number):[1,2,3,4,5];
+      const timezone=String(body.timezone||'Africa/Kampala');
+      if(!Number.isInteger(shared)||shared<1||shared>100||!Number.isInteger(perAccount)||perAccount<1||perAccount>50)return fail('Daily limits must be valid positive whole numbers.');
+      if(!days.length||days.some(day=>!Number.isInteger(day)||day<1||day>7))return fail('Choose at least one valid publishing day.');
+      try{new Intl.DateTimeFormat('en',{timeZone:timezone})}catch{return fail('Choose a valid timezone.')}
+      const response=await supabaseFetch(env,`queue_settings?workspace_id=eq.${workspaceId}`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({automatic_enabled:body.automatic_enabled===true,emergency_stop:body.emergency_stop===true,shared_daily_limit:shared,per_account_daily_limit:perAccount,publishing_days:[...new Set(days)],timezone,updated_at:new Date().toISOString()})});
+      if(!response.ok)return fail('Unable to save queue settings.',502);
+      return json((await response.json() as Array<Record<string,unknown>>)[0]||{saved:true});
+    }
+  }
+
   const workspaceResource = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/(social-accounts|posts)$/i)
   if (workspaceResource) {
     const [, workspaceId, resourceName] = workspaceResource
