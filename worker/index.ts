@@ -107,7 +107,7 @@ async function graphGet(version: string, path: string, params: Record<string, st
   const response = await fetch(url.toString())
   const data = await response.json() as Record<string, unknown>
   if (!response.ok || data.error) {
-    const error = data.error as { message?: string } | undefined
+    const error = data.error as { message?: string; code?: number } | undefined
     const exception = new Error(error?.message || 'Meta Graph API request failed.') as Error & { code?: string }
     exception.code = error?.code ? String(error.code) : undefined
     throw exception
