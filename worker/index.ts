@@ -105,7 +105,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
     try { body = await request.json() as typeof body } catch { return fail('Invalid JSON body.') }
     const name = (body.name || '').trim().slice(0, 100)
     if (!name) return fail('Workspace name is required.')
-    const slugBase = name.toLowerCase().normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'workspace'
+    const slugBase = name.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'workspace'
     const slug = `${slugBase}-${crypto.randomUUID().slice(0, 8)}`
     const created = await supabaseFetch(env, 'workspaces', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ name, slug, timezone: 'Africa/Kampala' }) })
     if (!created.ok) return fail('Unable to create workspace.', 502)
