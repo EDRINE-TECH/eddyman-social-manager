@@ -52,7 +52,7 @@ The current publishing adapters support:
 - Facebook Pages: text Feed posts, single-image Feed posts, image carousels, video Feed posts, and Reels.
 - Instagram professional accounts: single-image Feed posts, image carousels, Feed videos, Reels, and image/video Stories.
 
-Facebook Page Reels and Facebook Page Stories are not yet enabled. Live publishing has not been tested against a connected production Meta app; Meta permissions, app review, media processing, and account eligibility must be verified before relying on it. Manual publish is available once deployed and configured.
+Facebook Page Reels are implemented. Facebook Page Stories are not enabled in this release. Live publishing has not been tested against a connected production Meta app; Meta permissions, app review, media processing, and account eligibility must be verified before relying on it. Manual publishing is available once deployed and configured.
 
 ## Deployment safety
 
