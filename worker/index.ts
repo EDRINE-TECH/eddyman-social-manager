@@ -571,7 +571,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       const items = await supabaseFetch(env, `media_assets?select=id,file_name,mime_type,file_size,media_type,category,created_at,storage_path&workspace_id=eq.${workspaceId}&order=created_at.desc&limit=200`);
       if (!items.ok) return fail('Unable to load media library.', 502);
       const mediaRows = await items.json() as Array<Record<string,any>>;
-      const withPreviews = await Promise.all(mediaRows.map(async item => ({...item,preview_url:await signedMediaUrl(env,String(item.storage_path))})));
+      const withPreviews = await Promise.all(mediaRows.map(async item => ({...item,preview_url:item.media_type==='image'?await signedMediaUrl(env,String(item.storage_path)):null})));
       return json(withPreviews);
     }
     if (request.method === 'POST') {
@@ -599,7 +599,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
         return fail('Media metadata could not be saved. The uploaded file was cleaned up.', 502);
       }
       const rows = await saved.json() as Array<Record<string,unknown>>;
-      return json({...rows[0],preview_url:await signedMediaUrl(env,storagePath)}, 201);
+      return json({...rows[0],preview_url:mediaType==='image'?await signedMediaUrl(env,storagePath):null}, 201);
     }
   }
 
