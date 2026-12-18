@@ -93,6 +93,7 @@ function App() {
           active === 'Social Accounts' && workspace ? <SocialAccountsPage workspaceId={workspace.id} notify={notify}/> :
           active === 'Publishing History' && workspace ? <PublishingHistoryPage workspaceId={workspace.id} notify={notify}/> :
           active === 'Media Library' && workspace ? <MediaLibraryPage workspaceId={workspace.id} notify={notify}/> :
+          active === 'Notifications' && workspace ? <NotificationsPage workspaceId={workspace.id}/> :
           <ModulePage active={active} setActive={setActive} notify={notify}/>}
       </div>
       {toast && <div className="toast"><CheckCircle2 size={17}/>{toast}</div>}
@@ -159,7 +160,7 @@ function SettingsPage({settingsTab,setSettingsTab,businessName,setBusinessName,n
           <div className="inline-note"><Sparkles size={16}/> Provider availability, free quotas and model access depend on the provider. Fallbacks and usage limits will be configured in AI preferences.</div>
         </>}{settingsTab==='Email & alerts' && <>
           <div className="section-title"><div><h2>Email and notifications</h2><p>Email is reserved for failed publishing only.</p></div></div>
-          <IntegrationCredentialForm provider="email" title="Email provider" description="Optional provider for failure-only email alerts." fields={[{key:"api_key",label:"Email API key",placeholder:"Paste email provider API key",secret:true},{key:"sender_email",label:"Verified sender email",placeholder:"notifications@yourdomain.com"},{key:"recipient_email",label:"Failure notification recipient",placeholder:"you@example.com"}]}/>
+          <IntegrationCredentialForm provider="email" title="Resend email alerts" description="Optional Resend API connection for failure-only email alerts." fields={[{key:"api_key",label:"Email API key",placeholder:"Paste email provider API key",secret:true},{key:"sender_email",label:"Verified sender email",placeholder:"notifications@yourdomain.com"},{key:"recipient_email",label:"Failure notification recipient",placeholder:"you@example.com"}]}/>
           <div className="inline-note"><Bell size={16}/> Success emails, routine reminders and queue-empty emails are disabled by design. Email delivery may require sender-domain verification and is optional.</div>
         </>}{settingsTab==='Security' && <><div className="section-title"><div><h2>Security and access</h2><p>Controls for the current administrator and future workspace roles.</p></div></div><div className="form-card"><div className="security-row"><ShieldCheck/><div><strong>Workspace isolation</strong><span>Tenant-scoped data access and row-level security.</span></div><span className="tag tag-muted">Backend required</span></div><div className="security-row"><Database/><div><strong>Credential encryption</strong><span>Server-side encryption using a deployment secret.</span></div><span className="tag tag-muted">Backend required</span></div><div className="security-row"><Users/><div><strong>Role-based access</strong><span>Single administrator now; future workspace roles supported.</span></div><span className="tag tag-muted">Planned</span></div><div className="inline-note">Never share privileged keys in chat, browser code, GitHub commits or public website embeds.</div></div></>}
         {settingsTab==='Website widgets' && <><div className="section-title"><div><h2>Website integrations</h2><p>Publish selected posts on owned websites and embed authorised management access.</p></div></div><div className="form-card"><label className="field"><span>Allowed website domains</span><textarea placeholder="example.com&#10;www.example.com"/></label><div className="inline-note"><Globe2 size={16}/> Public feed keys are revocable and restricted by allowed domains. No Meta or AI secrets appear in embed code.</div><button className="button button-outline" onClick={()=>notify('Widget key creation will be enabled with the backend.')}>Create public feed widget</button></div></>}
@@ -320,6 +321,28 @@ function SocialAccountsPage({workspaceId,notify}:{workspaceId:string;notify:(v:s
 }
 
 
+
+
+function NotificationsPage({workspaceId}:{workspaceId:string}) {
+  type Notice={id:string;kind:string;title:string;message:string;read_at:string|null;created_at:string}
+  const [items,setItems]=useState<Notice[]>([])
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState('')
+  const refresh=async()=>{setLoading(true);setError('');try{setItems(await apiRequest<Notice[]>('/api/workspaces/'+workspaceId+'/notifications'))}catch(e){setError(e instanceof Error?e.message:'Unable to load notifications.')}finally{setLoading(false)}}
+  useEffect(()=>{void refresh()},[workspaceId])
+  const markRead=async(item:Notice)=>{try{await apiRequest('/api/workspaces/'+workspaceId+'/notifications/'+item.id,{method:'PATCH'});setItems(old=>old.map(x=>x.id===item.id?{...x,read_at:new Date().toISOString()}:x))}catch(e){setError(e instanceof Error?e.message:'Unable to update notification.')}}
+  return <>
+    <PageHeading eyebrow="ALERT CENTRE" title="Notifications" description="Publishing failures appear here after permanent errors or when automatic retries are exhausted." action={<button className="button button-outline" onClick={()=>void refresh()}>Refresh</button>}/>
+    {error&&<div className="auth-error">{error}</div>}
+    <div className="panel" style={{padding:22}}>
+      {loading?<div className="empty-state"><span>Loading notifications…</span></div>:items.length===0?<div className="empty-state"><strong>You are all caught up</strong><span>There are no publishing failure alerts.</span></div>:
+      <div className="destination-list">{items.map(item=><div className="destination" key={item.id} style={{alignItems:'flex-start'}}>
+        <span className={item.read_at?'tag tag-muted':'tag tag-warning'}>{item.read_at?'Read':'New'}</span><span style={{flex:1}}><strong>{item.title}</strong><small>{item.message}</small><small>{new Date(item.created_at).toLocaleString()}</small></span>{!item.read_at&&<button className="text-button" onClick={()=>void markRead(item)}>Mark read</button>}
+      </div>)}</div>}
+    </div>
+    <div className="inline-note" style={{marginTop:14}}>Email alerts are optional and sent only for permanent failures or after the retry limit is reached. Success and routine emails are disabled.</div>
+  </>
+}
 
 function MediaLibraryPage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>void}) {
   type Media={id:string;file_name:string;mime_type:string;file_size:number;media_type:string;category:string|null;created_at:string}
