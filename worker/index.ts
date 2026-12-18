@@ -7,6 +7,7 @@ export interface Env {
   SUPABASE_SERVICE_ROLE_KEY: string
   APP_ENCRYPTION_KEY: string
   APP_ALLOWED_ORIGINS?: string
+  APP_PUBLIC_URL?: string
 }
 
 const allowedProviders = new Set(['meta', 'supabase_tenant', 'ai_gemini', 'ai_openai_compatible', 'email'])
@@ -82,6 +83,90 @@ async function encryptSecret(env: Env, value: unknown) {
   return { ciphertext: toBase64(new Uint8Array(cipher)), iv: toBase64(iv), version: 1 }
 }
 
+
+async function decryptSecret(env: Env, ciphertext: string, iv: string) {
+  const key = await crypto.subtle.importKey('raw', decodeKey(env.APP_ENCRYPTION_KEY), 'AES-GCM', false, ['decrypt'])
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: Uint8Array.from(atob(iv), c => c.charCodeAt(0)) }, key, Uint8Array.from(atob(ciphertext), c => c.charCodeAt(0)))
+  return JSON.parse(new TextDecoder().decode(plain)) as Record<string, unknown>
+}
+async function sha256(value: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+}
+async function loadMetaIntegration(env: Env, workspaceId: string) {
+  const response = await supabaseFetch(env, `workspace_integrations?select=encrypted_payload,iv&workspace_id=eq.${workspaceId}&provider=eq.meta&limit=1`)
+  if (!response.ok) throw new Error('Unable to load Meta integration settings.')
+  const rows = await response.json() as Array<{ encrypted_payload: string; iv: string }>
+  if (!rows[0]) throw new Error('Configure your Meta App ID, App Secret and OAuth redirect URI in Settings first.')
+  return await decryptSecret(env, rows[0].encrypted_payload, rows[0].iv)
+}
+async function graphGet(version: string, path: string, params: Record<string, string>) {
+  const url = new URL(`https://graph.facebook.com/${version}/${path.replace(/^\\//, '')}`)
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
+  const response = await fetch(url.toString())
+  const data = await response.json() as Record<string, unknown>
+  if (!response.ok || data.error) {
+    const error = data.error as { message?: string } | undefined
+    throw new Error(error?.message || 'Meta Graph API request failed.')
+  }
+  return data
+}
+async function handleMetaCallback(request: Request, env: Env) {
+  const url = new URL(request.url)
+  const state = url.searchParams.get('state') || ''
+  const code = url.searchParams.get('code') || ''
+  const publicUrl = (env.APP_PUBLIC_URL || '').replace(/\\/$/, '')
+  const finish = (result: string) => Response.redirect(`${publicUrl || url.origin}/?meta_connection=${encodeURIComponent(result)}`, 302)
+  if (!state || !code) return finish('failed')
+  const stateHash = await sha256(state)
+  const lookup = await supabaseFetch(env, `meta_oauth_states?select=id,workspace_id,user_id,redirect_uri,expires_at&state_hash=eq.${stateHash}&limit=1`)
+  if (!lookup.ok) return finish('failed')
+  const rows = await lookup.json() as Array<{id:string;workspace_id:string;user_id:string;redirect_uri:string;expires_at:string}>
+  const record = rows[0]
+  if (!record || Date.parse(record.expires_at) <= Date.now()) return finish('expired')
+  await supabaseFetch(env, `meta_oauth_states?id=eq.${record.id}`, { method: 'DELETE' })
+  try {
+    const credentials = await loadMetaIntegration(env, record.workspace_id)
+    const appId = String(credentials.app_id || '')
+    const appSecret = String(credentials.app_secret || '')
+    const version = String(credentials.api_version || 'v27.0')
+    if (!appId || !appSecret || !/^v\\d+\\.\\d+$/.test(version)) throw new Error('Meta App settings are incomplete.')
+    const tokenData = await graphGet(version, 'oauth/access_token', { client_id: appId, client_secret: appSecret, redirect_uri: record.redirect_uri, code })
+    const shortToken = String(tokenData.access_token || '')
+    if (!shortToken) throw new Error('Meta did not return an access token.')
+    const longData = await graphGet(version, 'oauth/access_token', { grant_type: 'fb_exchange_token', client_id: appId, client_secret: appSecret, fb_exchange_token: shortToken })
+    const userToken = String(longData.access_token || shortToken)
+    const pagesData = await graphGet(version, 'me/accounts', { fields: 'id,name,access_token,tasks,instagram_business_account{id,username}', limit: '100', access_token: userToken })
+    const pages = Array.isArray(pagesData.data) ? pagesData.data as Array<Record<string, unknown>> : []
+    const accountTokens: Record<string, string> = {}
+    const accounts: Array<Record<string, unknown>> = []
+    for (const page of pages) {
+      const pageId = String(page.id || '')
+      const pageName = String(page.name || 'Facebook Page')
+      const pageToken = String(page.access_token || '')
+      if (!pageId || !pageToken) continue
+      accountTokens[`facebook:${pageId}`] = pageToken
+      accounts.push({ workspace_id: record.workspace_id, platform: 'facebook', external_account_id: pageId, account_name: pageName, account_type: 'page', status: 'connected', token_reference: `facebook:${pageId}`, metadata: { tasks: page.tasks || [] } })
+      const ig = page.instagram_business_account as Record<string, unknown> | undefined
+      if (ig?.id) {
+        const igId = String(ig.id)
+        accountTokens[`instagram:${igId}`] = pageToken
+        accounts.push({ workspace_id: record.workspace_id, platform: 'instagram', external_account_id: igId, account_name: String(ig.username || pageName), account_type: 'professional', status: 'connected', token_reference: `instagram:${igId}`, metadata: { linked_page_id: pageId } })
+      }
+    }
+    if (accounts.length) {
+      const saved = await supabaseFetch(env, 'social_accounts?on_conflict=workspace_id,platform,external_account_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(accounts) })
+      if (!saved.ok) throw new Error('Meta accounts were found but could not be saved.')
+    }
+    const encrypted = await encryptSecret(env, { ...credentials, user_access_token: userToken, account_tokens: accountTokens, connected_at: new Date().toISOString() })
+    const update = await supabaseFetch(env, 'workspace_integrations?workspace_id=eq.' + record.workspace_id + '&provider=eq.meta', { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ encrypted_payload: encrypted.ciphertext, iv: encrypted.iv, encryption_version: encrypted.version, updated_at: new Date().toISOString() }) })
+    if (!update.ok) throw new Error('Meta tokens could not be securely stored.')
+    return finish(accounts.length ? 'connected' : 'no_accounts')
+  } catch {
+    return finish('failed')
+  }
+}
+
 async function handle(request: Request, env: Env): Promise<Response> {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204 })
   const url = new URL(request.url)
@@ -89,6 +174,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const configured = Boolean(env.SUPABASE_URL && env.SUPABASE_ANON_KEY && env.SUPABASE_SERVICE_ROLE_KEY && env.APP_ENCRYPTION_KEY)
     return json({ ok: true, service: 'eddyman-social-manager-api', configuration: configured ? 'configured' : 'needs-bootstrap', timestamp: new Date().toISOString() })
   }
+  if (url.pathname === '/api/meta/callback' && request.method === 'GET') return await handleMetaCallback(request, env)
   if (!url.pathname.startsWith('/api/')) return fail('Not found', 404)
   const user = await authenticate(request, env)
   if (!user) return fail('Authentication required.', 401)
@@ -176,6 +262,30 @@ async function handle(request: Request, env: Env): Promise<Response> {
       const postId = await response.json() as string
       return json({ saved: true, postId, status }, 201)
     }
+  }
+
+
+  const metaConnect = url.pathname.match(/^\\/api\\/workspaces\\/([0-9a-f-]+)\\/meta\\/connect$/i)
+  if (metaConnect && request.method === 'POST') {
+    const workspaceId = metaConnect[1]
+    if (!await isWorkspaceAdmin(env, workspaceId, user.id)) return fail('Workspace administrator access required.', 403)
+    let credentials: Record<string, unknown>
+    try { credentials = await loadMetaIntegration(env, workspaceId) } catch (error) { return fail(error instanceof Error ? error.message : 'Meta is not configured.', 400) }
+    const appId = String(credentials.app_id || '')
+    const redirectUri = String(credentials.redirect_uri || '')
+    const version = String(credentials.api_version || 'v27.0')
+    if (!appId || !String(credentials.app_secret || '') || !redirectUri || !/^https:\\/\\//.test(redirectUri)) return fail('Save the Meta App ID, App Secret and exact HTTPS OAuth callback URL in Settings first.')
+    if (!/^v\\d+\\.\\d+$/.test(version)) return fail('Use a valid Meta Graph API version such as v27.0.')
+    const state = `${crypto.randomUUID()}.${crypto.randomUUID()}`
+    const stored = await supabaseFetch(env, 'meta_oauth_states', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ state_hash: await sha256(state), workspace_id: workspaceId, user_id: user.id, redirect_uri: redirectUri, expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString() }) })
+    if (!stored.ok) return fail('Unable to start secure Meta authorization.', 502)
+    const authUrl = new URL('https://www.facebook.com/' + version + '/dialog/oauth')
+    authUrl.searchParams.set('client_id', appId)
+    authUrl.searchParams.set('redirect_uri', redirectUri)
+    authUrl.searchParams.set('state', state)
+    authUrl.searchParams.set('response_type', 'code')
+    authUrl.searchParams.set('scope', 'pages_show_list,pages_read_engagement,pages_manage_posts,instagram_basic,instagram_content_publish')
+    return json({ authorizationUrl: authUrl.toString(), expiresInSeconds: 600 })
   }
 
   const match = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/integrations\/([a-z0-9_-]+)$/i)
