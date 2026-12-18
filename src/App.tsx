@@ -182,6 +182,8 @@ function SocialAccountsPage({workspaceId,notify}:{workspaceId:string;notify:(v:s
   const [accounts,setAccounts] = useState<Array<{id:string;platform:string;external_account_id:string;account_name:string;account_type:string|null;status:string}>>([])
   const [loading,setLoading] = useState(true)
   const [connecting,setConnecting] = useState(false)
+  const [testing,setTesting] = useState(false)
+  const [testReport,setTestReport] = useState<{tested:number;passed:number;failed:number;results:Array<{id:string;platform:string;name:string;ok:boolean;error:string|null}>}|null>(null)
   const [error,setError] = useState('')
   const refresh = async () => {
     setLoading(true); setError('')
@@ -200,6 +202,17 @@ function SocialAccountsPage({workspaceId,notify}:{workspaceId:string;notify:(v:s
       setError(message); notify(message); setConnecting(false)
     }
   }
+  const testConnection = async () => {
+    setTesting(true); setError(''); setTestReport(null)
+    try {
+      const report = await apiRequest<NonNullable<typeof testReport>>(`/api/workspaces/${workspaceId}/meta/test`, {method:'POST'})
+      setTestReport(report)
+      notify(report.failed===0 ? `Meta connection test passed for ${report.passed} account(s).` : `Meta test: ${report.passed} passed, ${report.failed} need attention.`)
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'Meta connection test failed.'
+      setError(message); notify(message)
+    } finally { setTesting(false) }
+  }
   const disconnect = async (accountId:string, accountName:string) => {
     if (!window.confirm(`Disconnect ${accountName} from this workspace?`)) return
     try {
@@ -212,10 +225,18 @@ function SocialAccountsPage({workspaceId,notify}:{workspaceId:string;notify:(v:s
     }
   }
   return <>
-    <PageHeading eyebrow="CHANNEL CONNECTIONS" title="Social accounts" description="Connect Facebook Pages and Instagram professional accounts you are authorised to publish to." action={<button className="button button-primary" onClick={connect} disabled={connecting}><Facebook size={16}/>{connecting?'Connecting…':'Connect Meta account'}</button>}/>
+    <PageHeading eyebrow="CHANNEL CONNECTIONS" title="Social accounts" description="Connect Facebook Pages and Instagram professional accounts you are authorised to publish to." action={<div className="page-actions"><button className="button button-outline" onClick={()=>void testConnection()} disabled={testing||loading||accounts.length===0}>{testing?'Testing…':'Test connection'}</button><button className="button button-primary" onClick={connect} disabled={connecting}><Facebook size={16}/>{connecting?'Connecting…':'Connect Meta account'}</button></div>}/>
     <div className="panel" style={{padding:24}}>
       <div className="panel-heading"><div><h3>Connected destinations</h3><p>Accounts are discovered from the Meta profile you authorise.</p></div><button className="button button-outline button-small" onClick={()=>void refresh()} disabled={loading}>Refresh</button></div>
       {error&&<div className="auth-error">{error}</div>}
+      {testReport&&<div className={testReport.failed===0?'success-message':'warning-strip'} style={{margin:'14px 0',padding:14}}>
+        <strong>Connection test: {testReport.passed} passed, {testReport.failed} failed</strong>
+        <div className="destination-list" style={{marginTop:10}}>{testReport.results.map(item=><div className="destination" key={item.id}>
+          <span>{item.platform==='facebook'?'Facebook':'Instagram'} · {item.name}</span>
+          <span className={item.ok?'tag tag-success':'tag tag-muted'}>{item.ok?'Connected':'Needs attention'}</span>
+          {item.error&&<small>{item.error}</small>}
+        </div>)}</div>
+      </div>}
       {loading?<div className="empty-state"><div className="spinner"/><span>Loading connected accounts…</span></div>:accounts.length===0?<div className="empty-state"><div className="empty-icon"><Users size={23}/></div><strong>No social accounts connected yet</strong><span>Save your Meta App ID, App Secret and callback URL in Settings, then connect your account.</span><button className="button button-outline button-small" onClick={()=>notify('Open Settings → Connections and save your Meta developer app details.')}>Meta setup guidance</button></div>:
         <div className="destination-list">{accounts.map(account=><div className="destination" key={account.id}><span className={account.platform==='facebook'?'destination-icon fb-small':'destination-icon ig-small'}>{account.platform==='facebook'?<Facebook size={17}/>:<Instagram size={17}/>}</span><span><strong>{account.account_name}</strong><small>{account.platform==='facebook'?'Facebook Page':'Instagram professional account'} · {account.status}</small></span><span className="tag tag-success">{account.status}</span><button className="text-button" onClick={()=>void disconnect(account.id,account.account_name)}>Disconnect</button></div>)}</div>}
     </div>
