@@ -336,7 +336,25 @@ async function updateParentPostStatus(env: Env, workspaceId: string, postId: str
   else if (statuses.every(value=>['published','failed','unsupported','skipped'].includes(value))) status=statuses.includes('published')?'partial_failure':'failed';
   await supabaseFetch(env, `posts?id=eq.${postId}&workspace_id=eq.${workspaceId}`, { method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({status,updated_at:new Date().toISOString()}) });
 }
+
+async function recoverStalePublishing(env:Env){
+  const cutoff=new Date(Date.now()-15*60*1000).toISOString();
+  const response=await supabaseFetch(env,`post_destinations?select=id,workspace_id,post_id&status=eq.publishing&updated_at=lt.${encodeURIComponent(cutoff)}&limit=50`);
+  if(!response.ok)return;
+  const rows=await response.json() as Array<{id:string;workspace_id:string;post_id:string}>;
+  for(const item of rows){
+    const message='Publishing was interrupted and Meta may or may not have accepted the post. Check the destination on Facebook or Instagram before manually retrying.';
+    await supabaseFetch(env,`post_destinations?id=eq.${item.id}&workspace_id=eq.${item.workspace_id}&status=eq.publishing`,{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({status:'failed',next_attempt_at:null,error_code:'unknown_outcome',error_message:message,updated_at:new Date().toISOString()})});
+    await supabaseFetch(env,'publishing_attempts',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({destination_id:item.id,workspace_id:item.workspace_id,attempt_number:await nextAttemptNumber(env,item.id),outcome:'permanent_failure',error_code:'unknown_outcome',error_message:message})});
+    const title='Publishing outcome needs checking';
+    await supabaseFetch(env,'notification_events',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({workspace_id:item.workspace_id,kind:'publishing_uncertain',title,message})});
+    await sendFailureEmail(env,item.workspace_id,title,message);
+    await updateParentPostStatus(env,item.workspace_id,item.post_id);
+  }
+}
+
 async function processScheduledQueue(env: Env) {
+  await recoverStalePublishing(env);
   // Claim one at a time; the database function locks workspace quotas and destination rows.
   for (let i=0;i<5;i++) {
     const claim = await supabaseFetch(env, 'rpc/claim_due_destinations', { method:'POST', body:JSON.stringify({batch_size:1}) });
