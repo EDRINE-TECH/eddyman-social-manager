@@ -185,6 +185,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
   const [selectedMedia,setSelectedMedia] = useState<string[]>([])
   const [scheduledAt,setScheduledAt] = useState('')
   const [busy,setBusy] = useState(false)
+  const [showPreview,setShowPreview] = useState(false)
   const [error,setError] = useState('')
   useEffect(()=>{ void Promise.all([
     apiRequest<typeof accounts>('/api/workspaces/'+workspaceId+'/social-accounts'),
@@ -227,7 +228,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
         const success=results.filter(x=>x.published).length
         notify(success+' destination(s) published; '+(results.length-success)+' need attention.')
       } else notify(mode==='draft'?'Draft saved.':'Post scheduled in the workspace.')
-      setCaption('');setTitle('');setSelectedMedia([])
+      setCaption('');setTitle('');setSelectedMedia([]);setShowPreview(false)
     } catch(e){setError(e instanceof Error?e.message:'Unable to save this post.')}
     finally{setBusy(false)}
   }
@@ -250,9 +251,18 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
       <div className="composer-divider"/><h3>4. Save or publish</h3>
       <label className="field"><span>Schedule date and time</span><input type="datetime-local" value={scheduledAt} onChange={e=>setScheduledAt(e.target.value)}/></label>
       {error&&<div className="auth-error">{error}</div>}
-      <button className="button button-primary full-button" disabled={busy} onClick={()=>void publish('now')}>{busy?'Publishing…':'Publish now'}</button>
-      <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('schedule')}>Schedule post</button>
+      <button className="button button-primary full-button" disabled={busy} onClick={()=>setShowPreview(true)}>Preview post</button>
       <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('draft')}>Save draft</button>
+      {showPreview&&<div className="form-card" style={{marginTop:16}}>
+        <div className="section-title"><div><h3>Post preview</h3><p>Review the content and selected destinations before publishing.</p></div></div>
+        <strong>{title||'Untitled post'}</strong><p style={{whiteSpace:'pre-wrap'}}>{caption||'No caption added.'}</p>
+        <small>Format: {type} · Media: {selectedMedia.map(id=>media.find(m=>m.id===id)?.file_name).filter(Boolean).join(', ')||'None'}</small>
+        <div className="destination-list" style={{marginTop:10}}>{selected.map(id=>accounts.find(a=>a.id===id)).filter(Boolean).map(a=><div className="destination" key={a!.id}><span>{a!.platform==='facebook'?'Facebook':'Instagram'} · {a!.account_name}</span><span>Feed</span></div>)}</div>
+        {scheduledAt&&<p><small>Selected schedule: {new Date(scheduledAt).toLocaleString()}</small></p>}
+        <button className="button button-primary full-button" disabled={busy} onClick={()=>void publish('now')}>{busy?'Publishing…':'Confirm and publish now'}</button>
+        <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('schedule')}>Confirm and schedule</button>
+        <button className="text-button" onClick={()=>setShowPreview(false)}>Back to edit</button>
+      </div>}
       <p className="fine-print">Facebook supports text, image, carousel and video Feed posts. Instagram supports image, carousel, video, Reels and Stories. Facebook Reels and Stories are still being completed.</p>
     </section></div>
   </>
