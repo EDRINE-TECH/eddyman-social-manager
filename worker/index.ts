@@ -266,6 +266,30 @@ async function handle(request: Request, env: Env): Promise<Response> {
   }
 
 
+
+  const disconnectAccount = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/social-accounts\/([0-9a-f-]+)$/i)
+  if (disconnectAccount && request.method === 'DELETE') {
+    const [, workspaceId, accountId] = disconnectAccount
+    if (!await isWorkspaceAdmin(env, workspaceId, user.id)) return fail('Workspace administrator access required.', 403)
+    const lookup = await supabaseFetch(env, `social_accounts?select=id,token_reference&workspace_id=eq.${workspaceId}&id=eq.${accountId}&limit=1`)
+    if (!lookup.ok) return fail('Unable to find this social account.', 502)
+    const rows = await lookup.json() as Array<{id:string;token_reference:string|null}>
+    if (!rows[0]) return fail('Social account was not found.', 404)
+    try {
+      const credentials = await loadMetaIntegration(env, workspaceId)
+      const tokens = credentials.account_tokens && typeof credentials.account_tokens === 'object' ? { ...(credentials.account_tokens as Record<string,string>) } : {}
+      if (rows[0].token_reference) delete tokens[rows[0].token_reference]
+      const encrypted = await encryptSecret(env, { ...credentials, account_tokens: tokens })
+      const saved = await supabaseFetch(env, `workspace_integrations?workspace_id=eq.${workspaceId}&provider=eq.meta`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ encrypted_payload: encrypted.ciphertext, iv: encrypted.iv, encryption_version: encrypted.version, updated_at: new Date().toISOString() }) })
+      if (!saved.ok) return fail('Unable to update encrypted account credentials.', 502)
+    } catch {
+      return fail('Unable to update encrypted Meta credentials. The account was not disconnected.', 502)
+    }
+    const removed = await supabaseFetch(env, `social_accounts?workspace_id=eq.${workspaceId}&id=eq.${accountId}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } })
+    if (!removed.ok) return fail('Unable to disconnect this social account.', 502)
+    return json({ disconnected: true })
+  }
+
   const metaConnect = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/meta\/connect$/i)
   if (metaConnect && request.method === 'POST') {
     const workspaceId = metaConnect[1]
