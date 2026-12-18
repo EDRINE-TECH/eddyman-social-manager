@@ -10,7 +10,7 @@ export async function apiRequest<T = unknown>(path: string, init: RequestInit = 
   if (!token) throw new Error('Your session has expired. Please sign in again.')
   const headers = new Headers(init.headers)
   headers.set('Authorization', `Bearer ${token}`)
-  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   const response = await fetch(`${apiBase}${path}`, { ...init, headers })
   const payload = await response.json().catch(() => ({})) as T & { error?: string }
   if (!response.ok) throw new Error(payload.error || `Request failed (${response.status}).`)
