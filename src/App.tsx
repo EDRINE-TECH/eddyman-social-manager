@@ -265,7 +265,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
         <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('queue')}>Add to automatic queue</button>
         <button className="text-button" onClick={()=>setShowPreview(false)}>Back to edit</button>
       </div>}
-      <p className="fine-print">Facebook supports text, image, carousel and video Feed posts. Instagram supports image, carousel, video, Reels and Stories. Facebook Reels and Stories are still being completed.</p>
+      <p className="fine-print">Facebook supports text, image, carousel and video Feed posts, plus Reels. Instagram supports image, carousel, video, Reels and Stories. Facebook Stories are not currently supported.</p>
     </section></div>
   </>
 }
