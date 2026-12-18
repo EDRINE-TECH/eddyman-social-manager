@@ -187,7 +187,8 @@ async function signedMediaUrl(env: Env, storagePath: string) {
   if (!response.ok) throw new Error('Unable to create a temporary media URL.');
   const data = await response.json() as { signedURL?: string };
   if (!data.signedURL) throw new Error('Storage did not return a signed media URL.');
-  return new URL(data.signedURL, env.SUPABASE_URL).toString();
+  const signedPath = data.signedURL.startsWith('http') ? data.signedURL : data.signedURL.startsWith('/storage/v1/') ? data.signedURL : '/storage/v1' + (data.signedURL.startsWith('/') ? data.signedURL : '/' + data.signedURL);
+  return new URL(signedPath, env.SUPABASE_URL).toString();
 }
 async function graphPost(version: string, path: string, params: Record<string, string>) {
   const url = `https://graph.facebook.com/${version}/${path.replace(/^\//, '')}`;
