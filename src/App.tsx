@@ -182,7 +182,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
   const [category,setCategory] = useState('General Marketing')
   const [accounts,setAccounts] = useState<Array<{id:string;platform:string;account_name:string;status:string}>>([])
   const [selected,setSelected] = useState<string[]>([])
-  const [media,setMedia] = useState<Array<{id:string;file_name:string;mime_type:string;media_type:string;file_size:number}>>([])
+  const [media,setMedia] = useState<Array<{id:string;file_name:string;mime_type:string;media_type:string;file_size:number;preview_url?:string}>>([])
   const [selectedMedia,setSelectedMedia] = useState<string[]>([])
   const [scheduledAt,setScheduledAt] = useState('')
   const [busy,setBusy] = useState(false)
@@ -243,7 +243,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
       </div><div className="composer-divider"/>
       <h3>2. Media library</h3>
       <label className="upload-area"><Upload size={23}/><strong>{busy?'Working…':'Choose media to upload'}</strong><span>Images and MP4/MOV videos · maximum 50 MB each</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm" multiple hidden disabled={busy} onChange={e=>{const files=Array.from(e.target.files||[]);void (async()=>{for(const file of files)await upload(file)})()}}/></label>
-      {media.length>0&&<div className="destination-list">{media.filter(m=>m.media_type==='image').map(m=><button type="button" key={m.id} className={selectedMedia.includes(m.id)?'destination selected-destination':'destination'} onClick={()=>toggleMedia(m.id)}><span>{m.file_name}</span><small>{(m.file_size/1024/1024).toFixed(2)} MB</small><span>{selectedMedia.includes(m.id)?'✓':'Select'}</span></button>)}</div>}
+      {media.length>0&&<div className="destination-list">{media.filter(m=>m.media_type==='image').map(m=><button type="button" key={m.id} className={selectedMedia.includes(m.id)?'destination selected-destination':'destination'} onClick={()=>toggleMedia(m.id)}>{m.preview_url&&<img src={m.preview_url} alt={m.file_name} style={{width:44,height:44,objectFit:'cover',borderRadius:8}}/>}<span>{m.file_name}</span><small>{(m.file_size/1024/1024).toFixed(2)} MB</small><span>{selectedMedia.includes(m.id)?'✓':'Select'}</span></button>)}</div>}
       <div className="composer-divider"/><label className="field"><span>Post title (optional)</span><input value={title} onChange={e=>setTitle(e.target.value)} maxLength={160}/></label>
       <label className="field"><span>Caption</span><textarea rows={6} value={caption} onChange={e=>setCaption(e.target.value)} maxLength={2200} placeholder="Write your caption here…"/></label>
       <label className="field"><span>Category</span><select value={category} onChange={e=>setCategory(e.target.value)}>{['Auto Timetable System','School Website Development','Company Updates','Promotions and Offers','Educational Content','General Marketing'].map(x=><option key={x}>{x}</option>)}</select></label>
@@ -389,7 +389,7 @@ function NotificationsPage({workspaceId}:{workspaceId:string}) {
 }
 
 function MediaLibraryPage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>void}) {
-  type Media={id:string;file_name:string;mime_type:string;file_size:number;media_type:string;category:string|null;created_at:string}
+  type Media={id:string;file_name:string;mime_type:string;file_size:number;media_type:string;category:string|null;created_at:string;preview_url?:string}
   const [items,setItems]=useState<Media[]>([])
   const [loading,setLoading]=useState(true)
   const [error,setError]=useState('')
@@ -402,7 +402,7 @@ function MediaLibraryPage({workspaceId,notify}:{workspaceId:string;notify:(v:str
     <div className="panel" style={{padding:22}}>
       {loading?<div className="empty-state"><span>Loading media…</span></div>:items.length===0?<div className="empty-state"><strong>No media uploaded</strong><span>Upload images in Create Content. Uploaded files will be available here for reuse.</span></div>:
       <div className="destination-list">{items.map(item=><div className="destination" key={item.id}>
-        <span className="destination-icon"><FileImage size={18}/></span><span><strong>{item.file_name}</strong><small>{item.mime_type} · {(item.file_size/1024/1024).toFixed(2)} MB · {item.category||'Uncategorised'}</small><small>Uploaded {new Date(item.created_at).toLocaleString()}</small></span>
+        {item.preview_url&&item.media_type==='image'?<img src={item.preview_url} alt={item.file_name} style={{width:48,height:48,objectFit:'cover',borderRadius:8}}/>:<span className="destination-icon"><FileImage size={18}/></span>}<span><strong>{item.file_name}</strong><small>{item.mime_type} · {(item.file_size/1024/1024).toFixed(2)} MB · {item.category||'Uncategorised'}</small><small>Uploaded {new Date(item.created_at).toLocaleString()}</small></span>
         <button className="text-button" onClick={()=>void remove(item)}>Delete</button>
       </div>)}</div>}
     </div>
