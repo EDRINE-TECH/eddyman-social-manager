@@ -6,7 +6,7 @@ import {
   Activity, BarChart3, Bell, CalendarDays, CheckCircle2, ChevronDown, CircleHelp,
   Clock3, FileImage, Gauge, Globe2, Home, Instagram, Mail, Menu,
   MessageSquareText, Plus, Settings, ShieldCheck, Sparkles, SquarePen,
-  Upload, Users, Video, X, Zap, Facebook, Database, HardDrive
+  Upload, Users, X, Zap, Facebook, Database, HardDrive
 } from 'lucide-react'
 
 type Section = 'Dashboard' | 'Create Content' | 'Social Accounts' | 'AI Assistant' | 'Content Calendar' | 'Publishing Queue' | 'Media Library' | 'Publishing History' | 'Analytics & Reports' | 'Notifications' | 'Website Integration' | 'Storage Manager' | 'System Health' | 'Backup & Restore' | 'Settings'
