@@ -168,6 +168,94 @@ async function handleMetaCallback(request: Request, env: Env) {
   }
 }
 
+
+
+// Storage helpers keep media private; only short-lived signed URLs are shared with Meta.
+async function storageRequest(env: Env, path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  headers.set('apikey', env.SUPABASE_SERVICE_ROLE_KEY);
+  headers.set('Authorization', `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`);
+  return fetch(`${env.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/${path}`, { ...init, headers });
+}
+async function signedMediaUrl(env: Env, storagePath: string) {
+  const response = await storageRequest(env, `object/sign/workspace-media/${storagePath.split('/').map(encodeURIComponent).join('/')}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expiresIn: 3600 })
+  });
+  if (!response.ok) throw new Error('Unable to create a temporary media URL.');
+  const data = await response.json() as { signedURL?: string };
+  if (!data.signedURL) throw new Error('Storage did not return a signed media URL.');
+  return new URL(data.signedURL, env.SUPABASE_URL).toString();
+}
+async function graphPost(version: string, path: string, params: Record<string, string>) {
+  const url = `https://graph.facebook.com/${version}/${path.replace(/^\//, '')}`;
+  const body = new URLSearchParams(params);
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+  const data = await response.json() as Record<string, unknown>;
+  if (!response.ok || data.error) {
+    const error = data.error as { message?: string; code?: number; error_subcode?: number } | undefined;
+    const exception = new Error(error?.message || 'Meta publishing request failed.') as Error & { code?: string };
+    exception.code = error?.code ? String(error.code) : undefined;
+    throw exception;
+  }
+  return data;
+}
+async function loadDestinationContext(env: Env, workspaceId: string, destinationId: string) {
+  const response = await supabaseFetch(env, `post_destinations?select=id,post_id,workspace_id,social_account_id,destination,platform_caption,status,retry_count,social_accounts(id,platform,external_account_id,account_name,token_reference),posts(id,content_type,caption,hashtags,status,post_media(position,media_assets(id,storage_path,file_name,mime_type,media_type)))&workspace_id=eq.${workspaceId}&id=eq.${destinationId}&limit=1`);
+  if (!response.ok) throw new Error('Unable to load the selected post destination.');
+  const rows = await response.json() as Array<Record<string, any>>;
+  if (!rows[0]) throw new Error('Post destination not found in this workspace.');
+  return rows[0];
+}
+async function publishOneDestination(env: Env, workspaceId: string, destinationId: string) {
+  const row = await loadDestinationContext(env, workspaceId, destinationId);
+  if (row.status === 'published') return { id: destinationId, status: 'published', externalPostId: null };
+  if (row.status === 'publishing') throw new Error('This destination is already being published.');
+  const account = Array.isArray(row.social_accounts) ? row.social_accounts[0] : row.social_accounts;
+  const post = Array.isArray(row.posts) ? row.posts[0] : row.posts;
+  if (!account || !post) throw new Error('Post destination is missing its account or post.');
+  const platform = account.platform as string;
+  const contentType = post.content_type as string;
+  const destination = row.destination as string;
+  const credentials = await loadMetaIntegration(env, workspaceId);
+  const tokens = credentials.account_tokens && typeof credentials.account_tokens === 'object' ? credentials.account_tokens as Record<string,string> : {};
+  const token = account.token_reference ? tokens[account.token_reference] : '';
+  if (!token) throw new Error('No saved access token. Reconnect this social account.');
+  const version = String(credentials.api_version || 'v27.0');
+  const mediaRows = (post.post_media || []).slice().sort((a:any,b:any)=>(a.position||0)-(b.position||0));
+  const media = mediaRows.map((item:any)=>Array.isArray(item.media_assets)?item.media_assets[0]:item.media_assets).filter(Boolean);
+  let result: Record<string, unknown>;
+  if (platform === 'facebook') {
+    if (destination !== 'feed') throw new Error('Facebook Stories and Reels are not enabled in this publishing build yet.');
+    if (contentType === 'text' && media.length === 0) {
+      result = await graphPost(version, `${account.external_account_id}/feed`, { message: row.platform_caption || post.caption || '', access_token: token });
+    } else if (contentType === 'image' && media.length === 1 && media[0].media_type === 'image') {
+      const imageUrl = await signedMediaUrl(env, media[0].storage_path);
+      result = await graphPost(version, `${account.external_account_id}/photos`, { url: imageUrl, caption: row.platform_caption || post.caption || '', published: 'true', access_token: token });
+    } else {
+      throw new Error('This first publishing release supports Facebook text posts and single-image Feed posts. Other media formats are being added.');
+    }
+  } else if (platform === 'instagram') {
+    if (destination !== 'feed') throw new Error('Instagram Stories and Reels are not enabled in this publishing build yet.');
+    if (contentType !== 'image' || media.length !== 1 || media[0].media_type !== 'image') throw new Error('Instagram Feed currently requires one image. Video, carousel, Story and Reel publishing are being added.');
+    const imageUrl = await signedMediaUrl(env, media[0].storage_path);
+    const container = await graphPost(version, `${account.external_account_id}/media`, { image_url: imageUrl, caption: row.platform_caption || post.caption || '', access_token: token });
+    const creationId = String(container.id || '');
+    if (!creationId) throw new Error('Instagram did not return a media container ID.');
+    let ready = false;
+    for (let i=0;i<8;i++) {
+      const status = await graphGet(version, creationId, { fields: 'status_code', access_token: token });
+      if (status.status_code === 'FINISHED') { ready = true; break; }
+      if (status.status_code === 'ERROR' || status.status_code === 'EXPIRED') throw new Error('Instagram could not process this image. Check the file and try again.');
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+    if (!ready) throw new Error('Instagram is still processing this media. Try publishing again shortly.');
+    result = await graphPost(version, `${account.external_account_id}/media_publish`, { creation_id: creationId, access_token: token });
+  } else throw new Error('Unsupported social platform.');
+  const externalPostId = String(result.id || '');
+  if (!externalPostId) throw new Error('Meta did not return a published post ID.');
+  return { id: destinationId, status: 'published', externalPostId };
+}
+
 async function handle(request: Request, env: Env): Promise<Response> {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204 })
   const url = new URL(request.url)
@@ -266,6 +354,79 @@ async function handle(request: Request, env: Env): Promise<Response> {
   }
 
 
+
+
+  const mediaRoute = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/media$/i);
+  if (mediaRoute) {
+    const workspaceId = mediaRoute[1];
+    if (request.method === 'GET') {
+      const member = await supabaseFetch(env, `workspace_members?select=workspace_id&workspace_id=eq.${workspaceId}&user_id=eq.${encodeURIComponent(user.id)}&limit=1`);
+      if (!member.ok || (await member.json() as unknown[]).length === 0) return fail('Workspace access required.', 403);
+      const items = await supabaseFetch(env, `media_assets?select=id,file_name,mime_type,file_size,media_type,category,created_at,storage_path&workspace_id=eq.${workspaceId}&order=created_at.desc&limit=200`);
+      if (!items.ok) return fail('Unable to load media library.', 502);
+      return json(await items.json());
+    }
+    if (request.method === 'POST') {
+      if (!await isWorkspaceEditor(env, workspaceId, user.id)) return fail('Workspace editor access required.', 403);
+      let form: FormData;
+      try { form = await request.formData(); } catch { return fail('Upload form is invalid.'); }
+      const file = form.get('file');
+      if (!(file instanceof File)) return fail('Choose a media file to upload.');
+      const allowed = new Set(['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/quicktime','video/webm']);
+      if (!allowed.has(file.type)) return fail('This file type is not supported.');
+      if (file.size <= 0 || file.size > 50 * 1024 * 1024) return fail('Media files must be smaller than 50 MB.');
+      const mediaType = file.type.startsWith('image/') ? 'image' : 'video';
+      const safeName = file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g,'-').slice(-100) || 'upload';
+      const storagePath = `${workspaceId}/${crypto.randomUUID()}-${safeName}`;
+      const uploaded = await storageRequest(env, `object/workspace-media/${storagePath.split('/').map(encodeURIComponent).join('/')}`, {
+        method: 'POST', headers: { 'Content-Type': file.type, 'x-upsert': 'false' }, body: file
+      });
+      if (!uploaded.ok) return fail('Storage upload failed. Check the Supabase workspace-media bucket and file limits.', 502);
+      const saved = await supabaseFetch(env, 'media_assets', {
+        method: 'POST', headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ workspace_id: workspaceId, storage_path: storagePath, file_name: file.name.slice(0,255), mime_type: file.type, file_size: file.size, media_type: mediaType, category: String(form.get('category') || '').slice(0,80) })
+      });
+      if (!saved.ok) {
+        await storageRequest(env, `object/workspace-media/${storagePath.split('/').map(encodeURIComponent).join('/')}`, { method: 'DELETE' });
+        return fail('Media metadata could not be saved. The uploaded file was cleaned up.', 502);
+      }
+      const rows = await saved.json() as Array<Record<string,unknown>>;
+      return json(rows[0], 201);
+    }
+  }
+
+  const publishRoute = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/destinations\/([0-9a-f-]+)\/publish$/i);
+  if (publishRoute && request.method === 'POST') {
+    const [, workspaceId, destinationId] = publishRoute;
+    if (!await isWorkspaceEditor(env, workspaceId, user.id)) return fail('Workspace editor access required.', 403);
+    const lookup = await supabaseFetch(env, `post_destinations?select=id,status,retry_count,post_id&workspace_id=eq.${workspaceId}&id=eq.${destinationId}&limit=1`);
+    if (!lookup.ok) return fail('Unable to load publishing destination.', 502);
+    const rows = await lookup.json() as Array<{id:string;status:string;retry_count:number;post_id:string}>;
+    const item = rows[0];
+    if (!item) return fail('Destination not found.', 404);
+    if (item.status === 'published' || item.status === 'publishing') return fail('This destination has already been published or is currently publishing.', 409);
+    const claimed = await supabaseFetch(env, `post_destinations?id=eq.${destinationId}&workspace_id=eq.${workspaceId}&status=eq.${item.status}`, { method:'PATCH', headers:{Prefer:'return=representation'}, body:JSON.stringify({status:'publishing',updated_at:new Date().toISOString()}) });
+    if (!claimed.ok || (await claimed.json() as unknown[]).length === 0) return fail('This destination was claimed by another publishing request. Refresh and try again.', 409);
+    const attemptNumber = item.retry_count + 1;
+    try {
+      const published = await publishOneDestination(env, workspaceId, destinationId);
+      const updated = await supabaseFetch(env, `post_destinations?id=eq.${destinationId}&workspace_id=eq.${workspaceId}`, { method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({status:'published',external_post_id:published.externalPostId,published_at:new Date().toISOString(),error_code:null,error_message:null,retry_count:attemptNumber,updated_at:new Date().toISOString()}) });
+      await supabaseFetch(env, 'publishing_attempts', { method:'POST', headers:{Prefer:'return=minimal'}, body:JSON.stringify({destination_id:destinationId,workspace_id:workspaceId,attempt_number:attemptNumber,outcome:'success'}) });
+      await supabaseFetch(env, `posts?id=eq.${item.post_id}&workspace_id=eq.${workspaceId}`, { method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({status:'published',updated_at:new Date().toISOString()}) });
+      if (!updated.ok) return fail('The post was published, but its result could not be saved. Do not retry until you check the Page or Instagram account.', 502);
+      return json({published:true,externalPostId:published.externalPostId});
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Publishing failed.';
+      const permanent = /not enabled|requires one image|supports Facebook|unsupported|no saved access token|not found|missing its account/i.test(message);
+      const retryCount = permanent ? item.retry_count : Math.min(item.retry_count + 1, 3);
+      const outcome = permanent ? 'permanent_failure' : 'temporary_failure';
+      const nextAttemptAt = permanent || retryCount >= 3 ? null : new Date(Date.now() + Math.min(60 * 2 ** (retryCount-1), 60) * 1000).toISOString();
+      await supabaseFetch(env, `post_destinations?id=eq.${destinationId}&workspace_id=eq.${workspaceId}`, { method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({status:'failed',retry_count:retryCount,next_attempt_at:nextAttemptAt,error_message:message.slice(0,1000),error_code:permanent?'permanent':'temporary',updated_at:new Date().toISOString()}) });
+      await supabaseFetch(env, 'publishing_attempts', { method:'POST', headers:{Prefer:'return=minimal'}, body:JSON.stringify({destination_id:destinationId,workspace_id:workspaceId,attempt_number:attemptNumber,outcome,error_message:message.slice(0,1000),error_code:permanent?'permanent':'temporary'}) });
+      await supabaseFetch(env, `posts?id=eq.${item.post_id}&workspace_id=eq.${workspaceId}`, { method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({status:'failed',updated_at:new Date().toISOString()}) });
+      return json({published:false,error:message,retryable:!permanent&&retryCount<3}, permanent?422:502);
+    }
+  }
 
   const disconnectAccount = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/social-accounts\/([0-9a-f-]+)$/i)
   if (disconnectAccount && request.method === 'DELETE') {
@@ -384,7 +545,6 @@ export default {
     catch { return cors(request, env, fail('Unexpected server error.', 500)) }
   },
   async scheduled(_event: ScheduledController, _env: Env, _ctx: ExecutionContext) {
-    // The durable queue processor will claim due jobs in small, idempotent batches.
-    // Publishing is intentionally disabled until Meta OAuth and publishing adapters are configured.
+    // Automatic publishing remains disabled until the queue processor has been end-to-end tested.
   }
 }
