@@ -209,7 +209,7 @@ async function loadDestinationContext(env: Env, workspaceId: string, destination
 async function publishOneDestination(env: Env, workspaceId: string, destinationId: string) {
   const row = await loadDestinationContext(env, workspaceId, destinationId);
   if (row.status === 'published') return { id: destinationId, status: 'published', externalPostId: null };
-  if (row.status === 'publishing') throw new Error('This destination is already being published.');
+  if (row.status !== 'publishing') throw new Error('Publishing claim is no longer active. Refresh and try again.');
   const account = Array.isArray(row.social_accounts) ? row.social_accounts[0] : row.social_accounts;
   const post = Array.isArray(row.posts) ? row.posts[0] : row.posts;
   if (!account || !post) throw new Error('Post destination is missing its account or post.');
@@ -320,7 +320,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       let body: {
         title?: string; contentType?: string; caption?: string; hashtags?: string[];
         category?: string; status?: string; scheduledAt?: string | null;
-        destinations?: Array<{ socialAccountId: string; destination: string; caption?: string }>
+        destinations?: Array<{ socialAccountId: string; destination: string; caption?: string }>; mediaIds?: string[]
       }
       try { body = await request.json() as typeof body } catch { return fail('Invalid JSON body.') }
       const contentType = body.contentType || 'text'
@@ -349,6 +349,19 @@ async function handle(request: Request, env: Env): Promise<Response> {
         return fail(detail.includes('selected social account') ? 'A selected social account is disconnected or does not belong to this workspace.' : 'Unable to save this post. Check the selected destinations and database migration.', 400)
       }
       const postId = await response.json() as string
+      const mediaIds = Array.isArray(body.mediaIds) ? [...new Set(body.mediaIds)].slice(0, 10) : []
+      if (mediaIds.length) {
+        const owned = await supabaseFetch(env, `media_assets?select=id&workspace_id=eq.${workspaceId}&id=in.(${mediaIds.map(encodeURIComponent).join(',')})`)
+        if (!owned.ok || (await owned.json() as unknown[]).length !== mediaIds.length) {
+          await supabaseFetch(env, `posts?id=eq.${postId}&workspace_id=eq.${workspaceId}`, { method: 'DELETE' })
+          return fail('One or more selected media files do not belong to this workspace.', 400)
+        }
+        const links = await supabaseFetch(env, 'post_media', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(mediaIds.map((mediaId, position) => ({ post_id: postId, media_id: mediaId, position }))) })
+        if (!links.ok) {
+          await supabaseFetch(env, `posts?id=eq.${postId}&workspace_id=eq.${workspaceId}`, { method: 'DELETE' })
+          return fail('Unable to attach selected media to the post.', 502)
+        }
+      }
       return json({ saved: true, postId, status }, 201)
     }
   }
