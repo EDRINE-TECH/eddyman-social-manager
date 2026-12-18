@@ -656,6 +656,35 @@ async function handle(request: Request, env: Env): Promise<Response> {
   }
 
 
+
+  const schedulePost=url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/posts\/([0-9a-f-]+)\/schedule$/i);
+  if(schedulePost&&request.method==='PATCH'){
+    const [,workspaceId,postId]=schedulePost;
+    if(!await isWorkspaceEditor(env,workspaceId,user.id))return fail('Workspace editor access required.',403);
+    let body:Record<string,unknown>;try{body=await request.json() as Record<string,unknown>}catch{return fail('Invalid JSON body.')}
+    const found=await supabaseFetch(env,`posts?select=id,status,scheduled_at,queue_position&workspace_id=eq.${workspaceId}&id=eq.${postId}&limit=1`);
+    if(!found.ok)return fail('Unable to load this post.',502);
+    const rows=await found.json() as Array<{id:string;status:string;scheduled_at:string|null;queue_position:number|null}>;
+    const post=rows[0];if(!post)return fail('Post not found.',404);
+    if(['published','publishing'].includes(post.status))return fail('A post that is already publishing or published cannot be changed.',409);
+    const action=String(body.action||'');
+    let patch:Record<string,unknown>;
+    if(action==='reschedule'){
+      const scheduledAt=String(body.scheduled_at||'');
+      if(!scheduledAt||!Number.isFinite(Date.parse(scheduledAt))||Date.parse(scheduledAt)<=Date.now())return fail('Choose a future schedule date and time.');
+      patch={status:'scheduled',scheduled_at:new Date(scheduledAt).toISOString(),queue_position:null,updated_at:new Date().toISOString()};
+    }else if(action==='cancel'){
+      patch={status:'draft',scheduled_at:null,queue_position:null,updated_at:new Date().toISOString()};
+    }else if(action==='queue'){
+      const position=await supabaseFetch(env,`posts?select=queue_position&workspace_id=eq.${workspaceId}&queue_position=not.is.null&order=queue_position.desc&limit=1`);
+      const positions=position.ok?await position.json() as Array<{queue_position:number}>:[];
+      patch={status:'queued',scheduled_at:null,queue_position:(positions[0]?.queue_position||0)+1,updated_at:new Date().toISOString()};
+    }else return fail('Unsupported schedule action.');
+    const updated=await supabaseFetch(env,`posts?id=eq.${postId}&workspace_id=eq.${workspaceId}`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(patch)});
+    if(!updated.ok)return fail('Unable to update the post schedule.',502);
+    return json((await updated.json() as Array<Record<string,unknown>>)[0]||{updated:true});
+  }
+
   const deletePost = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/posts\/([0-9a-f-]+)$/i);
   if (deletePost && request.method === 'DELETE') {
     const [, workspaceId, postId] = deletePost;
