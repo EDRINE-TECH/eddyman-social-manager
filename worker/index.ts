@@ -315,6 +315,32 @@ async function handle(request: Request, env: Env): Promise<Response> {
     return json({ authorizationUrl: authUrl.toString(), expiresInSeconds: 600 })
   }
 
+  const metaTest = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/meta\/test$/i)
+  if (metaTest && request.method === 'POST') {
+    const workspaceId = metaTest[1]
+    if (!await isWorkspaceAdmin(env, workspaceId, user.id)) return fail('Workspace administrator access required.', 403)
+    let credentials: Record<string, unknown>
+    try { credentials = await loadMetaIntegration(env, workspaceId) }
+    catch (error) { return fail(error instanceof Error ? error.message : 'Meta is not configured.', 400) }
+    const version = String(credentials.api_version || 'v27.0')
+    const tokens = credentials.account_tokens && typeof credentials.account_tokens === 'object' ? credentials.account_tokens as Record<string, string> : {}
+    const accountResponse = await supabaseFetch(env, `social_accounts?select=id,platform,external_account_id,account_name,token_reference&workspace_id=eq.${workspaceId}&status=eq.connected&order=platform.asc,account_name.asc`)
+    if (!accountResponse.ok) return fail('Unable to load connected accounts for testing.', 502)
+    const accounts = await accountResponse.json() as Array<{id:string;platform:string;external_account_id:string;account_name:string;token_reference:string|null}>
+    if (!accounts.length) return fail('Connect a Facebook Page or Instagram professional account first.', 400)
+    const results = await Promise.all(accounts.map(async account => {
+      const token = account.token_reference ? tokens[account.token_reference] : ''
+      if (!token) return { id: account.id, platform: account.platform, name: account.account_name, ok: false, error: 'No saved access token. Reconnect this account.' }
+      try {
+        const fields = account.platform === 'instagram' ? 'id,username' : 'id,name'
+        await graphGet(version, account.external_account_id, { fields, access_token: token })
+        return { id: account.id, platform: account.platform, name: account.account_name, ok: true, error: null }
+      } catch (error) {
+        return { id: account.id, platform: account.platform, name: account.account_name, ok: false, error: error instanceof Error ? error.message : 'Meta check failed.' }
+      }
+    }))
+    return json({ tested: results.length, passed: results.filter(item => item.ok).length, failed: results.filter(item => !item.ok).length, results })
+  }
   const match = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/integrations\/([a-z0-9_-]+)$/i)
   if (match) {
     const [, workspaceId, provider] = match
