@@ -257,7 +257,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
         <div className="section-title"><div><h3>Post preview</h3><p>Review the content and selected destinations before publishing.</p></div></div>
         <strong>{title||'Untitled post'}</strong><p style={{whiteSpace:'pre-wrap'}}>{caption||'No caption added.'}</p>
         <small>Format: {type} · Media: {selectedMedia.map(id=>media.find(m=>m.id===id)?.file_name).filter(Boolean).join(', ')||'None'}</small>
-        <div className="destination-list" style={{marginTop:10}}>{selected.map(id=>accounts.find(a=>a.id===id)).filter(Boolean).map(a=><div className="destination" key={a!.id}><span>{a!.platform==='facebook'?'Facebook':'Instagram'} · {a!.account_name}</span><span>Feed</span></div>)}</div>
+        <div className="destination-list" style={{marginTop:10}}>{selected.map(id=>accounts.find(a=>a.id===id)).filter(Boolean).map(a=><div className="destination" key={a!.id}><span>{a!.platform==='facebook'?'Facebook':'Instagram'} · {a!.account_name}</span><span>{type==='Instagram Reel'?'Reel':type==='Instagram Story'?'Story':'Feed'}</span></div>)}</div>
         {scheduledAt&&<p><small>Selected schedule: {new Date(scheduledAt).toLocaleString()}</small></p>}
         <button className="button button-primary full-button" disabled={busy} onClick={()=>void publish('now')}>{busy?'Publishing…':'Confirm and publish now'}</button>
         <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('schedule')}>Confirm and schedule</button>
