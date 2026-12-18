@@ -689,6 +689,20 @@ async function handle(request: Request, env: Env): Promise<Response> {
     return json((await updated.json() as Array<Record<string,unknown>>)[0]||{updated:true});
   }
 
+  const bulkDeletePosts = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/posts$/i);
+  if (bulkDeletePosts && request.method === 'DELETE') {
+    const workspaceId = bulkDeletePosts[1];
+    if (!await isWorkspaceAdmin(env, workspaceId, user.id)) return fail('Workspace administrator access required.', 403);
+    let body: { ids?: unknown };
+    try { body = await request.json() as typeof body; } catch { return fail('Invalid JSON body.'); }
+    const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)))].slice(0, 100) : [];
+    if (!ids.length || ids.length !== (Array.isArray(body.ids) ? new Set(body.ids).size : 0)) return fail('Select between 1 and 100 valid post records.');
+    const response = await supabaseFetch(env, `posts?workspace_id=eq.${workspaceId}&id=in.(${ids.map(encodeURIComponent).join(',')})`, { method: 'DELETE', headers: { Prefer: 'return=representation' } });
+    if (!response.ok) return fail('Unable to delete the selected history records.', 502);
+    const deleted = await response.json() as unknown[];
+    return json({ deleted: deleted.length, mediaRetained: true });
+  }
+
   const deletePost = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/posts\/([0-9a-f-]+)$/i);
   if (deletePost && request.method === 'DELETE') {
     const [, workspaceId, postId] = deletePost;
