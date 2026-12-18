@@ -94,6 +94,7 @@ function App() {
           active === 'Publishing History' && workspace ? <PublishingHistoryPage workspaceId={workspace.id} notify={notify}/> :
           active === 'Media Library' && workspace ? <MediaLibraryPage workspaceId={workspace.id} notify={notify}/> :
           active === 'Notifications' && workspace ? <NotificationsPage workspaceId={workspace.id}/> :
+          active === 'Publishing Queue' && workspace ? <PublishingQueuePage workspaceId={workspace.id} notify={notify}/> :
           <ModulePage active={active} setActive={setActive} notify={notify}/>}
       </div>
       {toast && <div className="toast"><CheckCircle2 size={17}/>{toast}</div>}
@@ -338,6 +339,33 @@ function SocialAccountsPage({workspaceId,notify}:{workspaceId:string;notify:(v:s
 
 
 
+
+
+function PublishingQueuePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>void}) {
+  type Post={id:string;title:string|null;caption:string;content_type:string;status:string;created_at:string;scheduled_at:string|null;queue_position:number|null;post_destinations:Array<{id:string;destination:string;status:string;social_accounts?:{platform:string;account_name:string}|null}>}
+  const [posts,setPosts]=useState<Post[]>([])
+  const [times,setTimes]=useState<Record<string,string>>({})
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState('')
+  const localInput=(value:string|null)=>{if(!value)return '';const date=new Date(value);return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16)}
+  const refresh=async()=>{setLoading(true);setError('');try{const all=await apiRequest<Post[]>('/api/workspaces/'+workspaceId+'/posts?offset=0');setPosts(all.filter(p=>['scheduled','queued','failed','partial_failure'].includes(p.status)));setTimes(Object.fromEntries(all.filter(p=>p.scheduled_at).map(p=>[p.id,localInput(p.scheduled_at)])))}catch(e){setError(e instanceof Error?e.message:'Unable to load the publishing queue.')}finally{setLoading(false)}}
+  useEffect(()=>{void refresh()},[workspaceId])
+  const action=async(post:Post,kind:'reschedule'|'cancel'|'queue')=>{try{const body=kind==='reschedule'?{action:kind,scheduled_at:new Date(times[post.id]).toISOString()}:{action:kind};await apiRequest('/api/workspaces/'+workspaceId+'/posts/'+post.id+'/schedule',{method:'PATCH',body:JSON.stringify(body)});notify(kind==='reschedule'?'Post rescheduled.':kind==='queue'?'Post moved to the automatic queue.':'Scheduled post returned to drafts.');await refresh()}catch(e){setError(e instanceof Error?e.message:'Unable to update this post.')} }
+  return <>
+    <PageHeading eyebrow="SCHEDULE CONTROL" title="Publishing queue" description="Review scheduled and queued posts, change their time, or return them to drafts." action={<button className="button button-outline" onClick={()=>void refresh()}>Refresh queue</button>}/>
+    {error&&<div className="auth-error">{error}</div>}
+    <div className="panel" style={{padding:22}}>
+      {loading?<div className="empty-state"><span>Loading queue…</span></div>:posts.length===0?<div className="empty-state"><strong>No scheduled posts</strong><span>Schedule a post or add one to the automatic queue from Create Content.</span></div>:
+      <div className="destination-list">{posts.map(post=><div className="destination" key={post.id} style={{alignItems:'flex-start',flexWrap:'wrap'}}>
+        <div style={{flex:'1 1 240px'}}><strong>{post.title||post.caption.slice(0,90)||'Untitled post'}</strong><small>{post.content_type} · {post.status}{post.queue_position!==null?' · Queue #'+post.queue_position:''}</small>
+          {(post.post_destinations||[]).map(d=><small key={d.id}>{d.social_accounts?.platform||'Platform'} · {d.social_accounts?.account_name||'Account'} · {d.destination} · {d.status}</small>)}
+        </div>
+        <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>{post.status==='scheduled'&&<><input aria-label="New schedule time" type="datetime-local" value={times[post.id]||''} onChange={e=>setTimes(old=>({...old,[post.id]:e.target.value}))}/><button className="button button-outline" onClick={()=>void action(post,'reschedule')}>Reschedule</button><button className="button button-outline" onClick={()=>void action(post,'queue')}>Move to queue</button></>}<button className="text-button" onClick={()=>void action(post,'cancel')}>Return to drafts</button></div>
+      </div>)}</div>}
+    </div>
+    <div className="inline-note" style={{marginTop:14}}>Scheduled posts publish when the Worker scheduler is enabled. Queued posts also require automatic queue publishing to be enabled in Settings. The emergency stop pauses automatic publishing.</div>
+  </>
+}
 
 function NotificationsPage({workspaceId}:{workspaceId:string}) {
   type Notice={id:string;kind:string;title:string;message:string;read_at:string|null;created_at:string}
