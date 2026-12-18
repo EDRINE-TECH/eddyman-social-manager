@@ -24,7 +24,10 @@ Set encrypted Worker secrets:
 - `SUPABASE_URL`
 - `SUPABASE_ANON_KEY`
 - `SUPABASE_SERVICE_ROLE_KEY`
-- `APP_ENCRYPTION_KEY`
+- `APP_ENCRYPTION_KEY
+
+Set `APP_PUBLIC_URL` as a Cloudflare Worker variable to the public frontend origin (for example, your Cloudflare Pages URL). Meta OAuth returns users to this URL after authorization. In the Meta credentials form, set the redirect URI to the exact Worker callback URL: `https://YOUR-WORKER-DOMAIN/api/meta/callback`. Add that exact URI to the Meta app's Valid OAuth Redirect URIs. Do not use the frontend URL as the OAuth callback.
+`
 
 Set `APP_ALLOWED_ORIGINS` to the exact deployed frontend origin(s). Do not use a wildcard for credentialed requests.
 
