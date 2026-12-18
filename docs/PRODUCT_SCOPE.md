@@ -26,9 +26,9 @@ The first workspace is EDDYMAN TECHS. The schema is workspace-scoped and support
 ## Current implementation status (first live publishing release)
 
 - Secure private media upload and media reuse are implemented through Supabase Storage.
-- Facebook Page publishing adapters: text Feed, single-image Feed, image carousel, and video Feed.
+- Facebook Page publishing adapters: text Feed, single-image Feed, image carousel, video Feed, and Reels.
 - Instagram professional account adapters: single-image Feed, image carousel, Feed video, Reels, and image/video Stories.
-- Facebook Page Reels and Stories are not enabled yet.
+- Facebook Page Stories are not enabled yet.
 - Posts can be saved as drafts, scheduled for a future date/time, or manually published after preview.
 - A five-minute Worker Cron queue processor exists. It remains disabled unless the Cloudflare Worker variable `SCHEDULER_ENABLED=true` is explicitly set after live tests.
 - Queue limits, allowed weekdays, timezone and emergency stop are persisted in Supabase.
