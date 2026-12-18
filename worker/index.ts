@@ -204,7 +204,7 @@ async function graphPost(version: string, path: string, params: Record<string, s
   return data;
 }
 async function loadDestinationContext(env: Env, workspaceId: string, destinationId: string) {
-  const response = await supabaseFetch(env, `post_destinations?select=id,post_id,workspace_id,social_account_id,destination,platform_caption,status,retry_count,social_accounts(id,platform,external_account_id,account_name,token_reference),posts(id,content_type,caption,hashtags,status,post_media(position,media_assets(id,storage_path,file_name,mime_type,media_type)))&workspace_id=eq.${workspaceId}&id=eq.${destinationId}&limit=1`);
+  const response = await supabaseFetch(env, `post_destinations?select=id,post_id,workspace_id,social_account_id,destination,platform_caption,status,retry_count,social_accounts(id,platform,external_account_id,account_name,token_reference),posts(id,content_type,caption,hashtags,status,post_media(position,media_assets(id,storage_path,file_name,mime_type,media_type,file_size)))&workspace_id=eq.${workspaceId}&id=eq.${destinationId}&limit=1`);
   if (!response.ok) throw new Error('Unable to load the selected post destination.');
   const rows = await response.json() as Array<Record<string, any>>;
   if (!rows[0]) throw new Error('Post destination not found in this workspace.');
@@ -581,7 +581,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       try { form = await request.formData(); } catch { return fail('Upload form is invalid.'); }
       const file = form.get('file');
       if (!(file instanceof File)) return fail('Choose a media file to upload.');
-      const allowed = new Set(['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/quicktime','video/webm']);
+      const allowed = new Set(['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/quicktime']);
       if (!allowed.has(file.type)) return fail('This file type is not supported.');
       if (file.size <= 0 || file.size > 50 * 1024 * 1024) return fail('Media files must be smaller than 50 MB.');
       const mediaType = file.type.startsWith('image/') ? 'image' : 'video';
