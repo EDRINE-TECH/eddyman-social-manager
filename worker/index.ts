@@ -257,6 +257,14 @@ async function publishOneDestination(env: Env, workspaceId: string, destinationI
 }
 
 
+
+async function nextAttemptNumber(env: Env, destinationId: string) {
+  const response = await supabaseFetch(env, `publishing_attempts?select=attempt_number&destination_id=eq.${destinationId}&order=attempt_number.desc&limit=1`);
+  if (!response.ok) return 1;
+  const rows = await response.json() as Array<{attempt_number:number}>;
+  return (rows[0]?.attempt_number || 0) + 1;
+}
+
 async function updateParentPostStatus(env: Env, workspaceId: string, postId: string) {
   const response = await supabaseFetch(env, `post_destinations?select=status&workspace_id=eq.${workspaceId}&post_id=eq.${postId}`);
   if (!response.ok) return;
@@ -277,10 +285,10 @@ async function processScheduledQueue(env: Env) {
     const claimed = await claim.json() as Array<{id:string;workspace_id:string;post_id:string;retry_count:number}>;
     const item = claimed[0];
     if (!item) break;
-    const attemptNumber = Math.min(item.retry_count + 1, 3);
+    const attemptNumber = await nextAttemptNumber(env,item.id);
     try {
       const result = await publishOneDestination(env,item.workspace_id,item.id);
-      await supabaseFetch(env,`post_destinations?id=eq.${item.id}&workspace_id=eq.${item.workspace_id}`,{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({status:'published',external_post_id:result.externalPostId,published_at:new Date().toISOString(),retry_count:attemptNumber,error_code:null,error_message:null,updated_at:new Date().toISOString()})});
+      await supabaseFetch(env,`post_destinations?id=eq.${item.id}&workspace_id=eq.${item.workspace_id}`,{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({status:'published',external_post_id:result.externalPostId,published_at:new Date().toISOString(),retry_count:item.retry_count,error_code:null,error_message:null,updated_at:new Date().toISOString()})});
       await supabaseFetch(env,'publishing_attempts',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({destination_id:item.id,workspace_id:item.workspace_id,attempt_number:attemptNumber,outcome:'success'})});
     } catch(error) {
       const message=error instanceof Error?error.message:'Publishing failed.';
@@ -482,10 +490,10 @@ async function handle(request: Request, env: Env): Promise<Response> {
     if (item.status === 'published' || item.status === 'publishing') return fail('This destination has already been published or is currently publishing.', 409);
     const claimed = await supabaseFetch(env, `post_destinations?id=eq.${destinationId}&workspace_id=eq.${workspaceId}&status=eq.${item.status}`, { method:'PATCH', headers:{Prefer:'return=representation'}, body:JSON.stringify({status:'publishing',updated_at:new Date().toISOString()}) });
     if (!claimed.ok || (await claimed.json() as unknown[]).length === 0) return fail('This destination was claimed by another publishing request. Refresh and try again.', 409);
-    const attemptNumber = item.retry_count + 1;
+    const attemptNumber = await nextAttemptNumber(env,destinationId);
     try {
       const published = await publishOneDestination(env, workspaceId, destinationId);
-      const updated = await supabaseFetch(env, `post_destinations?id=eq.${destinationId}&workspace_id=eq.${workspaceId}`, { method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({status:'published',external_post_id:published.externalPostId,published_at:new Date().toISOString(),error_code:null,error_message:null,retry_count:attemptNumber,updated_at:new Date().toISOString()}) });
+      const updated = await supabaseFetch(env, `post_destinations?id=eq.${destinationId}&workspace_id=eq.${workspaceId}`, { method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({status:'published',external_post_id:published.externalPostId,published_at:new Date().toISOString(),error_code:null,error_message:null,retry_count:item.retry_count,updated_at:new Date().toISOString()}) });
       await supabaseFetch(env, 'publishing_attempts', { method:'POST', headers:{Prefer:'return=minimal'}, body:JSON.stringify({destination_id:destinationId,workspace_id:workspaceId,attempt_number:attemptNumber,outcome:'success'}) });
       await supabaseFetch(env, `posts?id=eq.${item.post_id}&workspace_id=eq.${workspaceId}`, { method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({status:'published',updated_at:new Date().toISOString()}) });
       if (!updated.ok) return fail('The post was published, but its result could not be saved. Do not retry until you check the Page or Instagram account.', 502);
