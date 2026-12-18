@@ -274,7 +274,7 @@ async function publishOneDestination(env: Env, workspaceId: string, destinationI
       await waitForInstagram(creationId);
       result=await graphPost(version,account.external_account_id + '/media_publish',{creation_id:creationId,access_token:token});
     } else if ((contentType==='reel'||contentType==='video') && media.length===1 && media[0].media_type==='video' && (destination==='reel'||destination==='feed')) {
-      const container=await graphPost(version,account.external_account_id + '/media',{media_type:'REELS',video_url:urls[0],caption,share_to_feed:destination==='feed'?'true':'false',access_token:token});
+      const container=await graphPost(version,account.external_account_id + '/media',{media_type:destination==='reel'?'REELS':'VIDEO',video_url:urls[0],caption,share_to_feed:destination==='feed'?'true':'false',access_token:token});
       const creationId=String(container.id||'');if(!creationId)throw new Error('Instagram did not return a Reel container ID.');
       await waitForInstagram(creationId);
       result=await graphPost(version,account.external_account_id + '/media_publish',{creation_id:creationId,access_token:token});
