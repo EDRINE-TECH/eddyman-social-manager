@@ -10,6 +10,35 @@ This project targets a zero-cost starting configuration using Cloudflare Workers
 4. Run the web app with `npm run dev`.
 5. Run the Worker locally with Wrangler after installing it and configuring local secrets.
 
+## Vercel frontend deployment
+
+The repository includes `vercel.json` for Vite builds and SPA route fallback.
+
+1. Import `EDRINE-TECH/eddyman-social-manager` into Vercel.
+2. Keep the Root Directory as `./`.
+3. Use the Vite framework preset.
+4. Build command: `npm run build`.
+5. Output directory: `dist`.
+6. Add these three frontend environment variables in **Vercel → Project → Settings → Environment Variables** for Production (and Preview only if you intend to test previews):
+
+   - `VITE_SUPABASE_URL`: your Supabase project URL.
+   - `VITE_SUPABASE_ANON_KEY`: your Supabase publishable/anon key only.
+   - `VITE_API_BASE_URL`: the HTTPS base URL of the deployed Cloudflare Worker, without a trailing slash.
+
+7. Redeploy after adding or changing these variables; Vite embeds them at build time.
+
+**Why these three are not entered in the app's normal Settings page:** the frontend needs the Supabase URL/key before it can initialize Supabase authentication, and it needs the Worker URL before it can call the backend. These are public-client bootstrap configuration, not private integration secrets. They cannot be securely/consistently changed by a logged-in Settings form that itself depends on those values. The Supabase anon/publishable key is designed to be public and must be protected by correct RLS policies. Never put the Supabase service-role key, `APP_ENCRYPTION_KEY`, or Meta App Secret in Vercel `VITE_` variables.
+
+Meta App ID/Secret, AI provider keys and email provider keys remain configured in the app's Settings page and encrypted by the Worker.
+
+## Required deployment order
+
+1. Create/configure Supabase and apply all SQL migrations.
+2. Deploy the Cloudflare Worker and set its secrets/variables.
+3. Deploy the Vercel frontend with the three variables above.
+4. Set the Worker `APP_PUBLIC_URL` and `APP_ALLOWED_ORIGINS` to the exact Vercel deployment origin, then redeploy/restart the Worker if required.
+5. Test sign-in, workspace creation, media upload, Meta OAuth and manual publishing before enabling the scheduler.
+
 ## Supabase
 
 1. Create a Supabase project.
