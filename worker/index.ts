@@ -299,6 +299,20 @@ async function publishOneDestination(env: Env, workspaceId: string, destinationI
 
 
 
+
+async function sendFailureEmail(env:Env,workspaceId:string,title:string,message:string){
+  try{
+    const response=await supabaseFetch(env,`workspace_integrations?select=encrypted_payload,iv&workspace_id=eq.${workspaceId}&provider=eq.email&limit=1`);
+    if(!response.ok)return;
+    const rows=await response.json() as Array<{encrypted_payload:string;iv:string}>;
+    if(!rows[0])return;
+    const config=await decryptSecret(env,rows[0].encrypted_payload,rows[0].iv);
+    const apiKey=String(config.api_key||''),from=String(config.sender_email||''),to=String(config.recipient_email||'');
+    if(!apiKey||!from||!to)return;
+    await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:JSON.stringify({from,to:[to],subject:title,text:message})});
+  }catch{/* Optional email must never interrupt publishing. */}
+}
+
 async function nextAttemptNumber(env: Env, destinationId: string) {
   const response = await supabaseFetch(env, `publishing_attempts?select=attempt_number&destination_id=eq.${destinationId}&order=attempt_number.desc&limit=1`);
   if (!response.ok) return 1;
@@ -340,7 +354,7 @@ async function processScheduledQueue(env: Env) {
       const nextAttemptAt=permanent||retryCount>=3?null:new Date(Date.now()+Math.min(5*Math.pow(3,retryCount-1),60)*60*1000).toISOString();
       await supabaseFetch(env,`post_destinations?id=eq.${item.id}&workspace_id=eq.${item.workspace_id}`,{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({status:'failed',retry_count:retryCount,next_attempt_at:nextAttemptAt,error_code:code|| (permanent?'permanent':'temporary'),error_message:message.slice(0,1000),updated_at:new Date().toISOString()})});
       await supabaseFetch(env,'publishing_attempts',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({destination_id:item.id,workspace_id:item.workspace_id,attempt_number:attemptNumber,outcome,error_code:code||null,error_message:message.slice(0,1000)})});
-      if(permanent||retryCount>=3) await supabaseFetch(env,'notification_events',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({workspace_id:item.workspace_id,kind:'publishing_failed',title:'Post could not be published',message:message.slice(0,500)})});
+      if(permanent||retryCount>=3){const title='Post could not be published';await supabaseFetch(env,'notification_events',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({workspace_id:item.workspace_id,kind:'publishing_failed',title,message:message.slice(0,500)})});await sendFailureEmail(env,item.workspace_id,title,message);}
     }
     await updateParentPostStatus(env,item.workspace_id,item.post_id);
   }
@@ -390,6 +404,26 @@ async function handle(request: Request, env: Env): Promise<Response> {
   }
 
 
+
+
+  const notificationsRoute=url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/notifications$/i);
+  if(notificationsRoute&&request.method==='GET'){
+    const workspaceId=notificationsRoute[1];
+    const member=await supabaseFetch(env,`workspace_members?select=workspace_id&workspace_id=eq.${workspaceId}&user_id=eq.${encodeURIComponent(user.id)}&limit=1`);
+    if(!member.ok||(await member.json() as unknown[]).length===0)return fail('Workspace access required.',403);
+    const response=await supabaseFetch(env,`notification_events?select=id,kind,title,message,read_at,created_at&workspace_id=eq.${workspaceId}&order=created_at.desc&limit=100`);
+    if(!response.ok)return fail('Unable to load notifications.',502);
+    return json(await response.json());
+  }
+  const readNotification=url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/notifications\/([0-9a-f-]+)$/i);
+  if(readNotification&&request.method==='PATCH'){
+    const [,workspaceId,notificationId]=readNotification;
+    const member=await supabaseFetch(env,`workspace_members?select=workspace_id&workspace_id=eq.${workspaceId}&user_id=eq.${encodeURIComponent(user.id)}&limit=1`);
+    if(!member.ok||(await member.json() as unknown[]).length===0)return fail('Workspace access required.',403);
+    const response=await supabaseFetch(env,`notification_events?id=eq.${notificationId}&workspace_id=eq.${workspaceId}`,{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({read_at:new Date().toISOString()})});
+    if(!response.ok)return fail('Unable to mark notification as read.',502);
+    return json({read:true});
+  }
 
   const queueSettingsRoute = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/queue-settings$/i);
   if (queueSettingsRoute) {
@@ -577,7 +611,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       await supabaseFetch(env, `post_destinations?id=eq.${destinationId}&workspace_id=eq.${workspaceId}`, { method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({status:'failed',retry_count:retryCount,next_attempt_at:nextAttemptAt,error_message:message.slice(0,1000),error_code:permanent?'permanent':'temporary',updated_at:new Date().toISOString()}) });
       await supabaseFetch(env, 'publishing_attempts', { method:'POST', headers:{Prefer:'return=minimal'}, body:JSON.stringify({destination_id:destinationId,workspace_id:workspaceId,attempt_number:attemptNumber,outcome,error_message:message.slice(0,1000),error_code:permanent?'permanent':'temporary'}) });
       await updateParentPostStatus(env,workspaceId,item.post_id);
-      if(permanent||retryCount>=3) await supabaseFetch(env,'notification_events',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({workspace_id:workspaceId,kind:'publishing_failed',title:'Post could not be published',message:message.slice(0,500)})});
+      if(permanent||retryCount>=3){const title='Post could not be published';await supabaseFetch(env,'notification_events',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({workspace_id:workspaceId,kind:'publishing_failed',title,message:message.slice(0,500)})});await sendFailureEmail(env,workspaceId,title,message);}
       return json({published:false,error:message,retryable:!permanent&&retryCount<3}, permanent?422:502);
     }
   }
