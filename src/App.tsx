@@ -89,7 +89,7 @@ function App() {
       <div className="page-content">
         {active === 'Dashboard' ? <Dashboard stopPublishing={stopPublishing} setStopPublishing={setStopPublishing} setActive={setActive} notify={notify}/> :
           active === 'Settings' ? <SettingsPage settingsTab={settingsTab} setSettingsTab={setSettingsTab} businessName={businessName} setBusinessName={setBusinessName} notify={notify}/> :
-          active === 'Create Content' ? <CreatePage notify={notify}/> :
+          active === 'Create Content' && workspace ? <CreatePage workspaceId={workspace.id} notify={notify}/> :
           active === 'Social Accounts' && workspace ? <SocialAccountsPage workspaceId={workspace.id} notify={notify}/> :
           <ModulePage active={active} setActive={setActive} notify={notify}/>}
       </div>
@@ -164,19 +164,85 @@ function SettingsPage({settingsTab,setSettingsTab,businessName,setBusinessName,n
   </>
 }
 
-function CreatePage({notify}:{notify:(v:string)=>void}) {
-  const [type,setType] = useState('Single image')
+function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>void}) {
+  const [type,setType] = useState('Text-only')
   const [caption,setCaption] = useState('')
-  const [targets,setTargets] = useState(['Facebook Feed'])
-  const types = ['Text-only','Single image','Carousel','Video','Instagram Reel','Facebook Reel','Story']
-  const destinations = ['Facebook Feed','Facebook Story','Facebook Reel','Instagram Feed','Instagram Story','Instagram Reel']
-  const toggle = (v:string) => setTargets(targets.includes(v)?targets.filter(x=>x!==v):[...targets,v])
-  return <><PageHeading eyebrow="CONTENT STUDIO" title="Create content" description="Prepare a post, choose each destination yourself, then preview and schedule it." action={<button className="button button-outline" onClick={()=>notify('Draft saving will be connected to Supabase.')}>Save draft</button>}/>
-    <div className="composer-grid"><section className="panel composer-panel"><h3>1. Choose content type</h3><div className="type-grid">{types.map(t=><button key={t} className={type===t?'type-option type-selected':'type-option'} onClick={()=>setType(t)}>{t==='Video'||t.includes('Reel')?<Video size={18}/>:t==='Text-only'?<MessageSquareText size={18}/>:<FileImage size={18}/>}<span>{t}</span></button>)}</div><div className="composer-divider"/><h3>2. Add your media</h3><button className="upload-area" onClick={()=>notify('Media upload will be enabled after Supabase Storage is connected.')}><Upload size={23}/><strong>Click to upload or choose from library</strong><span>Images and videos · File validation will depend on destination requirements</span></button><div className="composer-divider"/><div className="field"><span>Caption</span><textarea rows={6} value={caption} onChange={e=>setCaption(e.target.value)} placeholder="Write your caption here…"/></div><div className="field"><span>Hashtags</span><input placeholder="#YourBrand #YourTopic"/></div><div className="ai-suggest"><Sparkles size={17}/><div><strong>AI caption assistant</strong><span>Generate, rewrite or suggest hashtags using your configured provider.</span></div><button onClick={()=>notify('Connect an AI provider in Settings to use this assistant.')}>Use AI</button></div></section>
-    <section className="panel destination-panel"><h3>3. Select destinations</h3><p className="helper-text">You choose the platform and destination. AI cannot select these for you.</p><div className="destination-list">{destinations.map(d=><button key={d} className={targets.includes(d)?'destination selected-destination':'destination'} onClick={()=>toggle(d)}><span className={d.startsWith('Facebook')?'destination-icon fb-small':'destination-icon ig-small'}>{d.startsWith('Facebook')?<Facebook size={17}/>:<Instagram size={17}/>}</span><span>{d}</span><span className="checkmark">{targets.includes(d)?'✓':'+'}</span></button>)}</div><div className="composer-divider"/><h3>4. Publishing option</h3><button className="schedule-choice selected-choice"><Clock3 size={17}/><span><strong>Schedule for later</strong><small>Choose a date and time in the calendar.</small></span></button><button className="schedule-choice" onClick={()=>notify('Queue insertion will be enabled with the publishing backend.')}><Zap size={17}/><span><strong>Add to automatic queue</strong><small>Use your configured queue limits.</small></span></button><button className="button button-primary full-button" onClick={()=>notify(targets.length?'Post preview and scheduling will be enabled after backend setup.':'Select at least one destination.')}>Preview post <span>→</span></button><p className="fine-print">Platform format checks will run separately for each selected destination.</p></section></div>
+  const [title,setTitle] = useState('')
+  const [category,setCategory] = useState('General Marketing')
+  const [accounts,setAccounts] = useState<Array<{id:string;platform:string;account_name:string;status:string}>>([])
+  const [selected,setSelected] = useState<string[]>([])
+  const [media,setMedia] = useState<Array<{id:string;file_name:string;mime_type:string;media_type:string;file_size:number}>>([])
+  const [selectedMedia,setSelectedMedia] = useState<string[]>([])
+  const [scheduledAt,setScheduledAt] = useState('')
+  const [busy,setBusy] = useState(false)
+  const [error,setError] = useState('')
+  useEffect(()=>{ void Promise.all([
+    apiRequest<typeof accounts>('/api/workspaces/'+workspaceId+'/social-accounts'),
+    apiRequest<typeof media>('/api/workspaces/'+workspaceId+'/media')
+  ]).then(([a,m])=>{setAccounts(a.filter(x=>x.status==='connected'));setMedia(m)}).catch(e=>setError(e instanceof Error?e.message:'Unable to load publishing setup.')) },[workspaceId])
+  const upload = async (file?:File) => {
+    if(!file)return
+    setBusy(true);setError('')
+    try {
+      const form=new FormData();form.append('file',file);form.append('category',category)
+      const item=await apiRequest<typeof media[number]>('/api/workspaces/'+workspaceId+'/media',{method:'POST',body:form})
+      setMedia(old=>[item,...old]);setSelectedMedia(old=>[...old,item.id]);setType('Single image')
+      notify('Media uploaded securely.')
+    } catch(e){setError(e instanceof Error?e.message:'Media upload failed.')}
+    finally{setBusy(false)}
+  }
+  const toggle=(id:string)=>setSelected(old=>old.includes(id)?old.filter(x=>x!==id):[...old,id])
+  const toggleMedia=(id:string)=>setSelectedMedia(old=>old.includes(id)?old.filter(x=>x!==id):[...old,id])
+  const publish = async (mode:'now'|'schedule'|'draft') => {
+    setBusy(true);setError('')
+    try {
+      if(mode!=='draft' && selected.length===0) throw new Error('Select at least one Facebook Page or Instagram account.')
+      if(type==='Single image' && selectedMedia.length!==1) throw new Error('Select exactly one image for this first publishing release.')
+      if(type==='Text-only' && selected.some(id=>accounts.find(a=>a.id===id)?.platform==='instagram')) throw new Error('Instagram requires an image or video. Remove Instagram or choose a single image.')
+      if(type!=='Text-only' && type!=='Single image') throw new Error('This release currently supports text-only and single-image Feed posts. More formats are being implemented.')
+      const destinations=selected.map(id=>({socialAccountId:id,destination:'feed'}))
+      const when=mode==='now'?new Date().toISOString():mode==='schedule'?new Date(scheduledAt).toISOString():null
+      if(mode==='schedule'&&(!scheduledAt||!Number.isFinite(Date.parse(scheduledAt))||Date.parse(scheduledAt)<=Date.now())) throw new Error('Choose a future date and time.')
+      const created=await apiRequest<{postId:string;destinationIds:string[]}>('/api/workspaces/'+workspaceId+'/posts',{method:'POST',body:JSON.stringify({title,contentType:type==='Text-only'?'text':'image',caption,category,status:mode==='draft'?'draft':'scheduled',scheduledAt:when,destinations,mediaIds:selectedMedia})})
+      if(mode==='now'){
+        const results=[]
+        for(const id of created.destinationIds){
+          try{results.push(await apiRequest<{published:boolean;error?:string}>('/api/workspaces/'+workspaceId+'/destinations/'+id+'/publish',{method:'POST'}))}
+          catch(e){results.push({published:false,error:e instanceof Error?e.message:'Publishing failed.'})}
+        }
+        const success=results.filter(x=>x.published).length
+        notify(success+' destination(s) published; '+(results.length-success)+' need attention.')
+      } else notify(mode==='draft'?'Draft saved.':'Post scheduled in the workspace.')
+      setCaption('');setTitle('');setSelectedMedia([])
+    } catch(e){setError(e instanceof Error?e.message:'Unable to save this post.')}
+    finally{setBusy(false)}
+  }
+  const allowedForType=accounts.filter(a=>type==='Text-only'?a.platform==='facebook':true)
+  return <>
+    <PageHeading eyebrow="CONTENT STUDIO" title="Create content" description="Choose the exact accounts yourself. This release supports Facebook text posts and single-image Feed publishing."/>
+    <div className="composer-grid"><section className="panel composer-panel">
+      <h3>1. Content format</h3><div className="type-grid">
+        {['Text-only','Single image'].map(t=><button key={t} className={type===t?'type-option type-selected':'type-option'} onClick={()=>setType(t)}>{t==='Text-only'?<MessageSquareText size={18}/>:<FileImage size={18}/>}<span>{t}</span></button>)}
+      </div><div className="composer-divider"/>
+      <h3>2. Media library</h3>
+      <label className="upload-area"><Upload size={23}/><strong>{busy?'Working…':'Choose image to upload'}</strong><span>JPEG, PNG, WebP or GIF · maximum 50 MB</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden disabled={busy} onChange={e=>void upload(e.target.files?.[0])}/></label>
+      {media.length>0&&<div className="destination-list">{media.filter(m=>m.media_type==='image').map(m=><button type="button" key={m.id} className={selectedMedia.includes(m.id)?'destination selected-destination':'destination'} onClick={()=>toggleMedia(m.id)}><span>{m.file_name}</span><small>{(m.file_size/1024/1024).toFixed(2)} MB</small><span>{selectedMedia.includes(m.id)?'✓':'Select'}</span></button>)}</div>}
+      <div className="composer-divider"/><label className="field"><span>Post title (optional)</span><input value={title} onChange={e=>setTitle(e.target.value)} maxLength={160}/></label>
+      <label className="field"><span>Caption</span><textarea rows={6} value={caption} onChange={e=>setCaption(e.target.value)} maxLength={2200} placeholder="Write your caption here…"/></label>
+      <label className="field"><span>Category</span><select value={category} onChange={e=>setCategory(e.target.value)}>{['Auto Timetable System','School Website Development','Company Updates','Promotions and Offers','Educational Content','General Marketing'].map(x=><option key={x}>{x}</option>)}</select></label>
+    </section>
+    <section className="panel destination-panel"><h3>3. Select publishing accounts</h3><p className="helper-text">Each account is an independent destination. AI does not select accounts.</p>
+      {accounts.length===0?<div className="empty-state"><strong>No connected accounts</strong><span>Connect a Facebook Page or Instagram professional account first.</span></div>:<div className="destination-list">{allowedForType.map(a=><button type="button" key={a.id} className={selected.includes(a.id)?'destination selected-destination':'destination'} onClick={()=>toggle(a.id)}><span className={a.platform==='facebook'?'destination-icon fb-small':'destination-icon ig-small'}>{a.platform==='facebook'?<Facebook size={17}/>:<Instagram size={17}/>}</span><span>{a.account_name}<small>{a.platform==='facebook'?'Facebook Page':'Instagram professional account'} · Feed</small></span><span className="checkmark">{selected.includes(a.id)?'✓':'+'}</span></button>)}</div>}
+      <div className="composer-divider"/><h3>4. Save or publish</h3>
+      <label className="field"><span>Schedule date and time</span><input type="datetime-local" value={scheduledAt} onChange={e=>setScheduledAt(e.target.value)}/></label>
+      {error&&<div className="auth-error">{error}</div>}
+      <button className="button button-primary full-button" disabled={busy} onClick={()=>void publish('now')}>{busy?'Publishing…':'Publish now'}</button>
+      <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('schedule')}>Schedule post</button>
+      <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('draft')}>Save draft</button>
+      <p className="fine-print">Only Facebook text posts and single-image Feed posts for Facebook and Instagram are enabled in this first live publishing release. Other formats remain unavailable until their adapters and tests are complete.</p>
+    </section></div>
   </>
 }
-
 
 function SocialAccountsPage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>void}) {
   const [accounts,setAccounts] = useState<Array<{id:string;platform:string;external_account_id:string;account_name:string;account_type:string|null;status:string}>>([])
