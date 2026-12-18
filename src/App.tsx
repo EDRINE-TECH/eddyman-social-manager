@@ -211,14 +211,15 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
       const chosenMedia=selectedMedia.map(id=>media.find(item=>item.id===id)).filter(Boolean)
       if(type==='Single image' && (chosenMedia.length!==1||chosenMedia[0]?.media_type!=='image')) throw new Error('Select exactly one image.')
       if(type==='Carousel' && (chosenMedia.length<2||chosenMedia.length>10||chosenMedia.some(item=>item?.media_type!=='image'))) throw new Error('Choose 2–10 images for a carousel.')
-      if(['Video','Instagram Reel','Instagram Story'].includes(type) && (chosenMedia.length!==1||((type==='Instagram Story')?false:chosenMedia[0]?.media_type!=='video'))) throw new Error(type==='Instagram Story'?'Choose one image or video for the Story.':'Choose one video file.')
+      if(['Video','Instagram Reel','Facebook Reel','Instagram Story'].includes(type) && (chosenMedia.length!==1||((type==='Instagram Story')?false:chosenMedia[0]?.media_type!=='video'))) throw new Error(type==='Instagram Story'?'Choose one image or video for the Story.':'Choose one video file.')
       if(type==='Text-only' && selected.some(id=>accounts.find(a=>a.id===id)?.platform==='instagram')) throw new Error('Instagram requires media. Remove Instagram or choose an image, carousel or video.')
       if(type==='Instagram Reel' && selected.some(id=>accounts.find(a=>a.id===id)?.platform!=='instagram')) throw new Error('Instagram Reels can only be sent to Instagram accounts.')
+      if(type==='Facebook Reel' && selected.some(id=>accounts.find(a=>a.id===id)?.platform!=='facebook')) throw new Error('Facebook Reels can only be sent to Facebook Pages.')
       if(type==='Instagram Story' && selected.some(id=>accounts.find(a=>a.id===id)?.platform!=='instagram')) throw new Error('Instagram Stories can only be sent to Instagram accounts.')
-      const destinations=selected.map(id=>({socialAccountId:id,destination:type==='Instagram Reel'?'reel':type==='Instagram Story'?'story':'feed'}))
+      const destinations=selected.map(id=>({socialAccountId:id,destination:type==='Instagram Reel'||type==='Facebook Reel'?'reel':type==='Instagram Story'?'story':'feed'}))
       const when=mode==='now'?new Date().toISOString():mode==='schedule'?new Date(scheduledAt).toISOString():null
       if(mode==='schedule'&&(!scheduledAt||!Number.isFinite(Date.parse(scheduledAt))||Date.parse(scheduledAt)<=Date.now())) throw new Error('Choose a future date and time.')
-      const created=await apiRequest<{postId:string;destinationIds:string[]}>('/api/workspaces/'+workspaceId+'/posts',{method:'POST',body:JSON.stringify({title,contentType:type==='Text-only'?'text':type==='Single image'?'image':type==='Carousel'?'carousel':type==='Instagram Reel'?'reel':type==='Instagram Story'?'story':'video',caption,category,status:mode==='draft'?'draft':mode==='queue'?'queued':'scheduled',scheduledAt:when,destinations,mediaIds:selectedMedia})})
+      const created=await apiRequest<{postId:string;destinationIds:string[]}>('/api/workspaces/'+workspaceId+'/posts',{method:'POST',body:JSON.stringify({title,contentType:type==='Text-only'?'text':type==='Single image'?'image':type==='Carousel'?'carousel':type==='Instagram Reel'||type==='Facebook Reel'?'reel':type==='Instagram Story'?'story':'video',caption,category,status:mode==='draft'?'draft':mode==='queue'?'queued':'scheduled',scheduledAt:when,destinations,mediaIds:selectedMedia})})
       if(mode==='now'){
         const results=[]
         for(const id of created.destinationIds){
@@ -232,12 +233,12 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
     } catch(e){setError(e instanceof Error?e.message:'Unable to save this post.')}
     finally{setBusy(false)}
   }
-  const allowedForType=accounts.filter(a=>type==='Text-only'?a.platform==='facebook':(type==='Instagram Reel'||type==='Instagram Story')?a.platform==='instagram':true)
+  const allowedForType=accounts.filter(a=>type==='Text-only'?a.platform==='facebook':type==='Instagram Reel'||type==='Instagram Story'?a.platform==='instagram':type==='Facebook Reel'?a.platform==='facebook':true)
   return <>
     <PageHeading eyebrow="CONTENT STUDIO" title="Create content" description="Choose your own accounts and media format. Available publishing formats are validated separately for each platform."/>
     <div className="composer-grid"><section className="panel composer-panel">
       <h3>1. Content format</h3><div className="type-grid">
-        {['Text-only','Single image','Carousel','Video','Instagram Reel','Instagram Story'].map(t=><button key={t} className={type===t?'type-option type-selected':'type-option'} onClick={()=>setType(t)}>{t==='Text-only'?<MessageSquareText size={18}/>:<FileImage size={18}/>}<span>{t}</span></button>)}
+        {['Text-only','Single image','Carousel','Video','Facebook Reel','Instagram Reel','Instagram Story'].map(t=><button key={t} className={type===t?'type-option type-selected':'type-option'} onClick={()=>setType(t)}>{t==='Text-only'?<MessageSquareText size={18}/>:<FileImage size={18}/>}<span>{t}</span></button>)}
       </div><div className="composer-divider"/>
       <h3>2. Media library</h3>
       <label className="upload-area"><Upload size={23}/><strong>{busy?'Working…':'Choose media to upload'}</strong><span>Images and MP4/MOV videos · maximum 50 MB each</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm" multiple hidden disabled={busy} onChange={e=>{const files=Array.from(e.target.files||[]);void (async()=>{for(const file of files)await upload(file)})()}}/></label>
@@ -257,7 +258,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
         <div className="section-title"><div><h3>Post preview</h3><p>Review the content and selected destinations before publishing.</p></div></div>
         <strong>{title||'Untitled post'}</strong><p style={{whiteSpace:'pre-wrap'}}>{caption||'No caption added.'}</p>
         <small>Format: {type} · Media: {selectedMedia.map(id=>media.find(m=>m.id===id)?.file_name).filter(Boolean).join(', ')||'None'}</small>
-        <div className="destination-list" style={{marginTop:10}}>{selected.map(id=>accounts.find(a=>a.id===id)).filter(Boolean).map(a=><div className="destination" key={a!.id}><span>{a!.platform==='facebook'?'Facebook':'Instagram'} · {a!.account_name}</span><span>{type==='Instagram Reel'?'Reel':type==='Instagram Story'?'Story':'Feed'}</span></div>)}</div>
+        <div className="destination-list" style={{marginTop:10}}>{selected.map(id=>accounts.find(a=>a.id===id)).filter(Boolean).map(a=><div className="destination" key={a!.id}><span>{a!.platform==='facebook'?'Facebook':'Instagram'} · {a!.account_name}</span><span>{type==='Instagram Reel'||type==='Facebook Reel'?'Reel':type==='Instagram Story'?'Story':'Feed'}</span></div>)}</div>
         {scheduledAt&&<p><small>Selected schedule: {new Date(scheduledAt).toLocaleString()}</small></p>}
         <button className="button button-primary full-button" disabled={busy} onClick={()=>void publish('now')}>{busy?'Publishing…':'Confirm and publish now'}</button>
         <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('schedule')}>Confirm and schedule</button>
