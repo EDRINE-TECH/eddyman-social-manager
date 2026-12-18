@@ -8,6 +8,7 @@ export interface Env {
   APP_ENCRYPTION_KEY: string
   APP_ALLOWED_ORIGINS?: string
   APP_PUBLIC_URL?: string
+  SCHEDULER_ENABLED?: string
 }
 
 const allowedProviders = new Set(['meta', 'supabase_tenant', 'ai_gemini', 'ai_openai_compatible', 'email'])
@@ -708,6 +709,7 @@ export default {
     catch { return cors(request, env, fail('Unexpected server error.', 500)) }
   },
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    if (env.SCHEDULER_ENABLED !== 'true') return;
     ctx.waitUntil(processScheduledQueue(env));
   }
 }
