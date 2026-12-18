@@ -8,19 +8,22 @@ security definer
 set search_path = public
 as $$
 begin
+  if batch_size <= 0 then return; end if;
   return query
   with candidate as (
     select d.id
     from public.post_destinations d
     join public.posts p on p.id = d.post_id
     join public.queue_settings q on q.workspace_id = d.workspace_id
-    where d.status = 'pending'
-       or (
-         d.status = 'failed'
-         and d.retry_count < 3
-         and d.next_attempt_at is not null
-         and d.next_attempt_at <= now()
-       )
+    where (
+      d.status = 'pending'
+      or (
+        d.status = 'failed'
+        and d.retry_count < 3
+        and d.next_attempt_at is not null
+        and d.next_attempt_at <= now()
+      )
+    )
       and q.emergency_stop = false
       and extract(isodow from (now() at time zone q.timezone))::integer = any(q.publishing_days)
       and (
@@ -42,6 +45,7 @@ begin
                   and earlier.queue_position < p.queue_position
                   and earlier_d.status = 'failed'
                   and earlier_d.retry_count < 3
+                  and earlier_d.next_attempt_at is not null
                 )
           )
         )
