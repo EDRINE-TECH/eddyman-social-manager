@@ -101,7 +101,7 @@ async function loadMetaIntegration(env: Env, workspaceId: string) {
   return await decryptSecret(env, rows[0].encrypted_payload, rows[0].iv)
 }
 async function graphGet(version: string, path: string, params: Record<string, string>) {
-  const url = new URL(`https://graph.facebook.com/${version}/${path.replace(/^\\//, '')}`)
+  const url = new URL(`https://graph.facebook.com/${version}/${path.replace(/^\//, '')}`)
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
   const response = await fetch(url.toString())
   const data = await response.json() as Record<string, unknown>
@@ -115,7 +115,7 @@ async function handleMetaCallback(request: Request, env: Env) {
   const url = new URL(request.url)
   const state = url.searchParams.get('state') || ''
   const code = url.searchParams.get('code') || ''
-  const publicUrl = (env.APP_PUBLIC_URL || '').replace(/\\/$/, '')
+  const publicUrl = (env.APP_PUBLIC_URL || '').replace(/\/$/, '')
   const finish = (result: string) => Response.redirect(`${publicUrl || url.origin}/?meta_connection=${encodeURIComponent(result)}`, 302)
   if (!state || !code) return finish('failed')
   const stateHash = await sha256(state)
@@ -130,7 +130,7 @@ async function handleMetaCallback(request: Request, env: Env) {
     const appId = String(credentials.app_id || '')
     const appSecret = String(credentials.app_secret || '')
     const version = String(credentials.api_version || 'v27.0')
-    if (!appId || !appSecret || !/^v\\d+\\.\\d+$/.test(version)) throw new Error('Meta App settings are incomplete.')
+    if (!appId || !appSecret || !/^v\d+\.\d+$/.test(version)) throw new Error('Meta App settings are incomplete.')
     const tokenData = await graphGet(version, 'oauth/access_token', { client_id: appId, client_secret: appSecret, redirect_uri: record.redirect_uri, code })
     const shortToken = String(tokenData.access_token || '')
     if (!shortToken) throw new Error('Meta did not return an access token.')
@@ -265,7 +265,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
   }
 
 
-  const metaConnect = url.pathname.match(/^\\/api\\/workspaces\\/([0-9a-f-]+)\\/meta\\/connect$/i)
+  const metaConnect = url.pathname.match(/^\/api\/workspaces\/([0-9a-f-]+)\/meta\/connect$/i)
   if (metaConnect && request.method === 'POST') {
     const workspaceId = metaConnect[1]
     if (!await isWorkspaceAdmin(env, workspaceId, user.id)) return fail('Workspace administrator access required.', 403)
@@ -274,7 +274,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const appId = String(credentials.app_id || '')
     const redirectUri = String(credentials.redirect_uri || '')
     const version = String(credentials.api_version || 'v27.0')
-    if (!appId || !String(credentials.app_secret || '') || !redirectUri || !/^https:\\/\\//.test(redirectUri)) return fail('Save the Meta App ID, App Secret and exact HTTPS OAuth callback URL in Settings first.')
+    if (!appId || !String(credentials.app_secret || '') || !redirectUri || !/^https:\/\//.test(redirectUri)) return fail('Save the Meta App ID, App Secret and exact HTTPS OAuth callback URL in Settings first.')
     if (!/^v\\d+\\.\\d+$/.test(version)) return fail('Use a valid Meta Graph API version such as v27.0.')
     const state = `${crypto.randomUUID()}.${crypto.randomUUID()}`
     const stored = await supabaseFetch(env, 'meta_oauth_states', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ state_hash: await sha256(state), workspace_id: workspaceId, user_id: user.id, redirect_uri: redirectUri, expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString() }) })
