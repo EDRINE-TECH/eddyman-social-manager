@@ -8,3 +8,4 @@ crons = ["*/5 * * * *"]
 
 [vars]
 APP_ALLOWED_ORIGINS = "http://localhost:5173"
+APP_PUBLIC_URL = "http://localhost:5173"
