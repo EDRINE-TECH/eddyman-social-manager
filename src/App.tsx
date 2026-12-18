@@ -200,13 +200,24 @@ function SocialAccountsPage({workspaceId,notify}:{workspaceId:string;notify:(v:s
       setError(message); notify(message); setConnecting(false)
     }
   }
+  const disconnect = async (accountId:string, accountName:string) => {
+    if (!window.confirm(`Disconnect ${accountName} from this workspace?`)) return
+    try {
+      await apiRequest(`/api/workspaces/${workspaceId}/social-accounts/${accountId}`, {method:'DELETE'})
+      notify(`${accountName} disconnected.`)
+      await refresh()
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'Unable to disconnect this account.'
+      setError(message); notify(message)
+    }
+  }
   return <>
     <PageHeading eyebrow="CHANNEL CONNECTIONS" title="Social accounts" description="Connect Facebook Pages and Instagram professional accounts you are authorised to publish to." action={<button className="button button-primary" onClick={connect} disabled={connecting}><Facebook size={16}/>{connecting?'Connecting…':'Connect Meta account'}</button>}/>
     <div className="panel" style={{padding:24}}>
       <div className="panel-heading"><div><h3>Connected destinations</h3><p>Accounts are discovered from the Meta profile you authorise.</p></div><button className="button button-outline button-small" onClick={()=>void refresh()} disabled={loading}>Refresh</button></div>
       {error&&<div className="auth-error">{error}</div>}
       {loading?<div className="empty-state"><div className="spinner"/><span>Loading connected accounts…</span></div>:accounts.length===0?<div className="empty-state"><div className="empty-icon"><Users size={23}/></div><strong>No social accounts connected yet</strong><span>Save your Meta App ID, App Secret and callback URL in Settings, then connect your account.</span><button className="button button-outline button-small" onClick={()=>notify('Open Settings → Connections and save your Meta developer app details.')}>Meta setup guidance</button></div>:
-        <div className="destination-list">{accounts.map(account=><div className="destination" key={account.id}><span className={account.platform==='facebook'?'destination-icon fb-small':'destination-icon ig-small'}>{account.platform==='facebook'?<Facebook size={17}/>:<Instagram size={17}/>}</span><span><strong>{account.account_name}</strong><small>{account.platform==='facebook'?'Facebook Page':'Instagram professional account'} · {account.status}</small></span><span className="tag tag-success">{account.status}</span></div>)}</div>}
+        <div className="destination-list">{accounts.map(account=><div className="destination" key={account.id}><span className={account.platform==='facebook'?'destination-icon fb-small':'destination-icon ig-small'}>{account.platform==='facebook'?<Facebook size={17}/>:<Instagram size={17}/>}</span><span><strong>{account.account_name}</strong><small>{account.platform==='facebook'?'Facebook Page':'Instagram professional account'} · {account.status}</small></span><span className="tag tag-success">{account.status}</span><button className="text-button" onClick={()=>void disconnect(account.id,account.account_name)}>Disconnect</button></div>)}</div>}
     </div>
     <div className="inline-note" style={{marginTop:16}}><ShieldCheck size={16}/> Meta tokens are stored encrypted on the server and are never sent to the browser. Instagram consumer accounts are not supported by this connection method.</div>
   </>
