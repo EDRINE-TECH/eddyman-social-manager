@@ -257,7 +257,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
       <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('draft')}>Save draft</button>
       {showPreview&&<div className="form-card" style={{marginTop:16}}>
         <div className="section-title"><div><h3>Post preview</h3><p>Review the content and selected destinations before publishing.</p></div></div>
-        <strong>{title||'Untitled post'}</strong><p style={{whiteSpace:'pre-wrap'}}>{caption||'No caption added.'}</p>
+        <strong>{title||'Untitled post'}</strong><div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:10}}>{selectedMedia.map(id=>media.find(m=>m.id===id)).filter(m=>m?.preview_url).map(m=><img key={m!.id} src={m!.preview_url} alt={m!.file_name} style={{width:96,height:96,objectFit:'cover',borderRadius:8}}/>)}</div><p style={{whiteSpace:'pre-wrap'}}>{caption||'No caption added.'}</p>
         <small>Format: {type} · Media: {selectedMedia.map(id=>media.find(m=>m.id===id)?.file_name).filter(Boolean).join(', ')||'None'}</small>
         <div className="destination-list" style={{marginTop:10}}>{selected.map(id=>accounts.find(a=>a.id===id)).filter(Boolean).map(a=><div className="destination" key={a!.id}><span>{a!.platform==='facebook'?'Facebook':'Instagram'} · {a!.account_name}</span><span>{type==='Instagram Reel'||type==='Facebook Reel'?'Reel':type==='Instagram Story'?'Story':'Feed'}</span></div>)}</div>
         {scheduledAt&&<p><small>Selected schedule: {new Date(scheduledAt).toLocaleString()}</small></p>}
