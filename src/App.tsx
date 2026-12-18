@@ -91,6 +91,7 @@ function App() {
           active === 'Settings' ? <SettingsPage settingsTab={settingsTab} setSettingsTab={setSettingsTab} businessName={businessName} setBusinessName={setBusinessName} notify={notify}/> :
           active === 'Create Content' && workspace ? <CreatePage workspaceId={workspace.id} notify={notify}/> :
           active === 'Social Accounts' && workspace ? <SocialAccountsPage workspaceId={workspace.id} notify={notify}/> :
+          active === 'Publishing History' && workspace ? <PublishingHistoryPage workspaceId={workspace.id} notify={notify}/> :
           <ModulePage active={active} setActive={setActive} notify={notify}/>}
       </div>
       {toast && <div className="toast"><CheckCircle2 size={17}/>{toast}</div>}
@@ -307,6 +308,36 @@ function SocialAccountsPage({workspaceId,notify}:{workspaceId:string;notify:(v:s
         <div className="destination-list">{accounts.map(account=><div className="destination" key={account.id}><span className={account.platform==='facebook'?'destination-icon fb-small':'destination-icon ig-small'}>{account.platform==='facebook'?<Facebook size={17}/>:<Instagram size={17}/>}</span><span><strong>{account.account_name}</strong><small>{account.platform==='facebook'?'Facebook Page':'Instagram professional account'} · {account.status}</small></span><span className="tag tag-success">{account.status}</span><button className="text-button" onClick={()=>void disconnect(account.id,account.account_name)}>Disconnect</button></div>)}</div>}
     </div>
     <div className="inline-note" style={{marginTop:16}}><ShieldCheck size={16}/> Meta tokens are stored encrypted on the server and are never sent to the browser. Instagram consumer accounts are not supported by this connection method.</div>
+  </>
+}
+
+
+function PublishingHistoryPage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>void}) {
+  type Post={id:string;title:string|null;caption:string;content_type:string;status:string;created_at:string;scheduled_at:string|null;post_destinations:Array<{id:string;destination:string;status:string;platform_caption:string|null;error_message:string|null;external_post_id:string|null;published_at:string|null;social_accounts?:{platform:string;account_name:string}|null}>}
+  const [posts,setPosts]=useState<Post[]>([])
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState('')
+  const refresh=async()=>{setLoading(true);setError('');try{setPosts(await apiRequest<Post[]>('/api/workspaces/'+workspaceId+'/posts'))}catch(e){setError(e instanceof Error?e.message:'Unable to load publishing history.')}finally{setLoading(false)}}
+  useEffect(()=>{void refresh()},[workspaceId])
+  const remove=async(post:Post)=>{if(!window.confirm('Delete this post and its publishing history? Uploaded media files will be retained.'))return;try{await apiRequest('/api/workspaces/'+workspaceId+'/posts/'+post.id,{method:'DELETE'});notify('Post history deleted. Media files were retained.');await refresh()}catch(e){setError(e instanceof Error?e.message:'Unable to delete history.')}}
+  const exportCsv=()=>{
+    const rows=[['Post','Type','Post status','Account','Platform','Destination','Result','Published at','Error']]
+    posts.forEach(post=>(post.post_destinations||[]).forEach(d=>rows.push([post.title||post.caption,post.content_type,post.status,d.social_accounts?.account_name||'',d.social_accounts?.platform||'',d.destination,d.status,d.published_at||'',d.error_message||''])))
+    const csv=rows.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(',')).join('\r\n')
+    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='eddyman-publishing-history.csv';link.click();URL.revokeObjectURL(url)
+  }
+  return <>
+    <PageHeading eyebrow="PUBLISHING RECORDS" title="Publishing history" description="Review individual Facebook and Instagram outcomes. Records stay here until you manually delete them." action={<div className="page-actions"><button className="button button-outline" onClick={()=>void refresh()}>Refresh</button><button className="button button-primary" onClick={exportCsv} disabled={posts.length===0}>Export CSV</button></div>}/>
+    {error&&<div className="auth-error">{error}</div>}
+    <div className="panel" style={{padding:22}}>
+      {loading?<div className="empty-state"><span>Loading publishing history…</span></div>:posts.length===0?<div className="empty-state"><strong>No posts yet</strong><span>Your drafts, scheduled posts and publishing results will appear here.</span></div>:
+      <div className="destination-list">{posts.map(post=><div className="destination" key={post.id} style={{alignItems:'flex-start',flexWrap:'wrap'}}>
+        <div style={{flex:'1 1 220px'}}><strong>{post.title||post.caption.slice(0,90)||'Untitled post'}</strong><small>{post.content_type} · {post.status} · {new Date(post.created_at).toLocaleString()}</small>
+          {(post.post_destinations||[]).map(d=><div key={d.id} style={{marginTop:8}}><small>{d.social_accounts?.platform||'Platform'} · {d.social_accounts?.account_name||'Account'} · {d.destination} · <strong>{d.status}</strong></small>{d.error_message&&<small>{d.error_message}</small>}{d.published_at&&<small>Published: {new Date(d.published_at).toLocaleString()}</small>}</div>)}
+        </div><button className="text-button" onClick={()=>void remove(post)}>Delete history</button>
+      </div>)}</div>}
+    </div>
+    <div className="inline-note" style={{marginTop:14}}>Deleting a history record does not delete its uploaded media. Media must be deleted separately from the Media Library.</div>
   </>
 }
 
