@@ -224,32 +224,70 @@ async function publishOneDestination(env: Env, workspaceId: string, destinationI
   const mediaRows = (post.post_media || []).slice().sort((a:any,b:any)=>(a.position||0)-(b.position||0));
   const media = mediaRows.map((item:any)=>Array.isArray(item.media_assets)?item.media_assets[0]:item.media_assets).filter(Boolean);
   let result: Record<string, unknown>;
+  const caption = row.platform_caption || post.caption || '';
+  const urls = await Promise.all(media.map((item:any)=>signedMediaUrl(env,item.storage_path)));
+  const waitForInstagram = async (creationId:string) => {
+    for (let i=0;i<12;i++) {
+      const status = await graphGet(version, creationId, { fields: 'status_code', access_token: token });
+      if (status.status_code === 'FINISHED') return;
+      if (status.status_code === 'ERROR' || status.status_code === 'EXPIRED') throw new Error('Instagram could not process this media. Check the file format and try again.');
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+    throw new Error('Instagram is still processing this media. Try publishing again shortly.');
+  };
   if (platform === 'facebook') {
-    if (destination !== 'feed') throw new Error('Facebook Stories and Reels are not enabled in this publishing build yet.');
+    if (destination !== 'feed') throw new Error('Facebook Stories and Reels require their dedicated upload flow, which is not enabled yet.');
     if (contentType === 'text' && media.length === 0) {
-      result = await graphPost(version, `${account.external_account_id}/feed`, { message: row.platform_caption || post.caption || '', access_token: token });
+      result = await graphPost(version, account.external_account_id + '/feed', { message: caption, access_token: token });
     } else if (contentType === 'image' && media.length === 1 && media[0].media_type === 'image') {
-      const imageUrl = await signedMediaUrl(env, media[0].storage_path);
-      result = await graphPost(version, `${account.external_account_id}/photos`, { url: imageUrl, caption: row.platform_caption || post.caption || '', published: 'true', access_token: token });
+      result = await graphPost(version, account.external_account_id + '/photos', { url: urls[0], caption, published: 'true', access_token: token });
+    } else if (contentType === 'carousel' && media.length >= 2 && media.length <= 10 && media.every((item:any)=>item.media_type==='image')) {
+      const photoIds:string[]=[];
+      for (const imageUrl of urls) {
+        const uploaded=await graphPost(version,account.external_account_id + '/photos',{url:imageUrl,published:'false',access_token:token});
+        if(!uploaded.id)throw new Error('Facebook did not return an unpublished photo ID.');
+        photoIds.push(String(uploaded.id));
+      }
+      const params:Record<string,string>={message:caption,access_token:token};
+      photoIds.forEach((id,index)=>{params['attached_media['+index+']']=JSON.stringify({media_fbid:id})});
+      result=await graphPost(version,account.external_account_id + '/feed',params);
+    } else if (contentType === 'video' && media.length === 1 && media[0].media_type === 'video') {
+      result=await graphPost(version,account.external_account_id + '/videos',{file_url:urls[0],description:caption,title:String(post.title||''),access_token:token});
     } else {
-      throw new Error('This first publishing release supports Facebook text posts and single-image Feed posts. Other media formats are being added.');
+      throw new Error('Facebook Feed supports text, one image, 2–10 image carousels, or one video in this release.');
     }
   } else if (platform === 'instagram') {
-    if (destination !== 'feed') throw new Error('Instagram Stories and Reels are not enabled in this publishing build yet.');
-    if (contentType !== 'image' || media.length !== 1 || media[0].media_type !== 'image') throw new Error('Instagram Feed currently requires one image. Video, carousel, Story and Reel publishing are being added.');
-    const imageUrl = await signedMediaUrl(env, media[0].storage_path);
-    const container = await graphPost(version, `${account.external_account_id}/media`, { image_url: imageUrl, caption: row.platform_caption || post.caption || '', access_token: token });
-    const creationId = String(container.id || '');
-    if (!creationId) throw new Error('Instagram did not return a media container ID.');
-    let ready = false;
-    for (let i=0;i<8;i++) {
-      const status = await graphGet(version, creationId, { fields: 'status_code', access_token: token });
-      if (status.status_code === 'FINISHED') { ready = true; break; }
-      if (status.status_code === 'ERROR' || status.status_code === 'EXPIRED') throw new Error('Instagram could not process this image. Check the file and try again.');
-      await new Promise(resolve => setTimeout(resolve, 1500));
+    if (contentType === 'image' && media.length === 1 && media[0].media_type === 'image' && destination === 'feed') {
+      const container=await graphPost(version,account.external_account_id + '/media',{image_url:urls[0],caption,access_token:token});
+      const creationId=String(container.id||'');if(!creationId)throw new Error('Instagram did not return a media container ID.');
+      await waitForInstagram(creationId);
+      result=await graphPost(version,account.external_account_id + '/media_publish',{creation_id:creationId,access_token:token});
+    } else if (contentType === 'carousel' && destination === 'feed' && media.length>=2 && media.length<=10 && media.every((item:any)=>item.media_type==='image')) {
+      const childIds:string[]=[];
+      for(const imageUrl of urls){
+        const child=await graphPost(version,account.external_account_id + '/media',{image_url:imageUrl,is_carousel_item:'true',access_token:token});
+        if(!child.id)throw new Error('Instagram did not return a carousel image container ID.');
+        childIds.push(String(child.id));
+      }
+      const parent=await graphPost(version,account.external_account_id + '/media',{media_type:'CAROUSEL',children:childIds.join(','),caption,access_token:token});
+      const creationId=String(parent.id||'');if(!creationId)throw new Error('Instagram did not return a carousel container ID.');
+      await waitForInstagram(creationId);
+      result=await graphPost(version,account.external_account_id + '/media_publish',{creation_id:creationId,access_token:token});
+    } else if ((contentType==='reel'||contentType==='video') && media.length===1 && media[0].media_type==='video' && (destination==='reel'||destination==='feed')) {
+      const container=await graphPost(version,account.external_account_id + '/media',{media_type:'REELS',video_url:urls[0],caption,share_to_feed:destination==='feed'?'true':'false',access_token:token});
+      const creationId=String(container.id||'');if(!creationId)throw new Error('Instagram did not return a Reel container ID.');
+      await waitForInstagram(creationId);
+      result=await graphPost(version,account.external_account_id + '/media_publish',{creation_id:creationId,access_token:token});
+    } else if (contentType==='story' && media.length===1 && (media[0].media_type==='image'||media[0].media_type==='video') && destination==='story') {
+      const params:Record<string,string>={media_type:'STORIES',access_token:token};
+      if(media[0].media_type==='image')params.image_url=urls[0];else params.video_url=urls[0];
+      const container=await graphPost(version,account.external_account_id + '/media',params);
+      const creationId=String(container.id||'');if(!creationId)throw new Error('Instagram did not return a Story container ID.');
+      await waitForInstagram(creationId);
+      result=await graphPost(version,account.external_account_id + '/media_publish',{creation_id:creationId,access_token:token});
+    } else {
+      throw new Error('Instagram supports single-image Feed, 2–10 image Feed carousels, video/Reels, and single-image or video Stories in this release.');
     }
-    if (!ready) throw new Error('Instagram is still processing this media. Try publishing again shortly.');
-    result = await graphPost(version, `${account.external_account_id}/media_publish`, { creation_id: creationId, access_token: token });
   } else throw new Error('Unsupported social platform.');
   const externalPostId = String(result.id || '');
   if (!externalPostId) throw new Error('Meta did not return a published post ID.');
