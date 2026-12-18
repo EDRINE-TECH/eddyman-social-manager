@@ -33,7 +33,7 @@ where d.id = a.destination_id
 alter table public.publishing_attempts
   alter column workspace_id set not null;
 
-do $
+do $$
 begin
   if not exists (
     select 1 from pg_constraint
@@ -45,7 +45,7 @@ begin
       foreign key (workspace_id) references public.workspaces(id) on delete cascade;
   end if;
 end;
-$;
+$$;
 
 create index if not exists publishing_attempts_workspace_time_idx
   on public.publishing_attempts(workspace_id, attempted_at desc);
