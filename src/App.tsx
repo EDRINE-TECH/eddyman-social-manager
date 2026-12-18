@@ -199,13 +199,17 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
     setBusy(true);setError('')
     try {
       if(mode!=='draft' && selected.length===0) throw new Error('Select at least one Facebook Page or Instagram account.')
-      if(type==='Single image' && selectedMedia.length!==1) throw new Error('Select exactly one image for this first publishing release.')
-      if(type==='Text-only' && selected.some(id=>accounts.find(a=>a.id===id)?.platform==='instagram')) throw new Error('Instagram requires an image or video. Remove Instagram or choose a single image.')
-      if(type!=='Text-only' && type!=='Single image') throw new Error('This release currently supports text-only and single-image Feed posts. More formats are being implemented.')
-      const destinations=selected.map(id=>({socialAccountId:id,destination:'feed'}))
+      const chosenMedia=selectedMedia.map(id=>media.find(item=>item.id===id)).filter(Boolean)
+      if(type==='Single image' && (chosenMedia.length!==1||chosenMedia[0]?.media_type!=='image')) throw new Error('Select exactly one image.')
+      if(type==='Carousel' && (chosenMedia.length<2||chosenMedia.length>10||chosenMedia.some(item=>item?.media_type!=='image'))) throw new Error('Choose 2–10 images for a carousel.')
+      if(['Video','Instagram Reel','Instagram Story'].includes(type) && (chosenMedia.length!==1||((type==='Instagram Story')?false:chosenMedia[0]?.media_type!=='video'))) throw new Error(type==='Instagram Story'?'Choose one image or video for the Story.':'Choose one video file.')
+      if(type==='Text-only' && selected.some(id=>accounts.find(a=>a.id===id)?.platform==='instagram')) throw new Error('Instagram requires media. Remove Instagram or choose an image, carousel or video.')
+      if(type==='Instagram Reel' && selected.some(id=>accounts.find(a=>a.id===id)?.platform!=='instagram')) throw new Error('Instagram Reels can only be sent to Instagram accounts.')
+      if(type==='Instagram Story' && selected.some(id=>accounts.find(a=>a.id===id)?.platform!=='instagram')) throw new Error('Instagram Stories can only be sent to Instagram accounts.')
+      const destinations=selected.map(id=>({socialAccountId:id,destination:type==='Instagram Reel'?'reel':type==='Instagram Story'?'story':'feed'}))
       const when=mode==='now'?new Date().toISOString():mode==='schedule'?new Date(scheduledAt).toISOString():null
       if(mode==='schedule'&&(!scheduledAt||!Number.isFinite(Date.parse(scheduledAt))||Date.parse(scheduledAt)<=Date.now())) throw new Error('Choose a future date and time.')
-      const created=await apiRequest<{postId:string;destinationIds:string[]}>('/api/workspaces/'+workspaceId+'/posts',{method:'POST',body:JSON.stringify({title,contentType:type==='Text-only'?'text':'image',caption,category,status:mode==='draft'?'draft':'scheduled',scheduledAt:when,destinations,mediaIds:selectedMedia})})
+      const created=await apiRequest<{postId:string;destinationIds:string[]}>('/api/workspaces/'+workspaceId+'/posts',{method:'POST',body:JSON.stringify({title,contentType:type==='Text-only'?'text':type==='Single image'?'image':type==='Carousel'?'carousel':type==='Instagram Reel'?'reel':type==='Instagram Story'?'story':'video',caption,category,status:mode==='draft'?'draft':'scheduled',scheduledAt:when,destinations,mediaIds:selectedMedia})})
       if(mode==='now'){
         const results=[]
         for(const id of created.destinationIds){
@@ -219,15 +223,15 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
     } catch(e){setError(e instanceof Error?e.message:'Unable to save this post.')}
     finally{setBusy(false)}
   }
-  const allowedForType=accounts.filter(a=>type==='Text-only'?a.platform==='facebook':true)
+  const allowedForType=accounts.filter(a=>type==='Text-only'?a.platform==='facebook':(type==='Instagram Reel'||type==='Instagram Story')?a.platform==='instagram':true)
   return <>
-    <PageHeading eyebrow="CONTENT STUDIO" title="Create content" description="Choose the exact accounts yourself. This release supports Facebook text posts and single-image Feed publishing."/>
+    <PageHeading eyebrow="CONTENT STUDIO" title="Create content" description="Choose your own accounts and media format. Available publishing formats are validated separately for each platform."/>
     <div className="composer-grid"><section className="panel composer-panel">
       <h3>1. Content format</h3><div className="type-grid">
-        {['Text-only','Single image'].map(t=><button key={t} className={type===t?'type-option type-selected':'type-option'} onClick={()=>setType(t)}>{t==='Text-only'?<MessageSquareText size={18}/>:<FileImage size={18}/>}<span>{t}</span></button>)}
+        {['Text-only','Single image','Carousel','Video','Instagram Reel','Instagram Story'].map(t=><button key={t} className={type===t?'type-option type-selected':'type-option'} onClick={()=>setType(t)}>{t==='Text-only'?<MessageSquareText size={18}/>:<FileImage size={18}/>}<span>{t}</span></button>)}
       </div><div className="composer-divider"/>
       <h3>2. Media library</h3>
-      <label className="upload-area"><Upload size={23}/><strong>{busy?'Working…':'Choose image to upload'}</strong><span>JPEG, PNG, WebP or GIF · maximum 50 MB</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden disabled={busy} onChange={e=>void upload(e.target.files?.[0])}/></label>
+      <label className="upload-area"><Upload size={23}/><strong>{busy?'Working…':'Choose media to upload'}</strong><span>Images and MP4/MOV videos · maximum 50 MB each</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm" multiple hidden disabled={busy} onChange={e=>{const files=Array.from(e.target.files||[]);void (async()=>{for(const file of files)await upload(file)})()}}/></label>
       {media.length>0&&<div className="destination-list">{media.filter(m=>m.media_type==='image').map(m=><button type="button" key={m.id} className={selectedMedia.includes(m.id)?'destination selected-destination':'destination'} onClick={()=>toggleMedia(m.id)}><span>{m.file_name}</span><small>{(m.file_size/1024/1024).toFixed(2)} MB</small><span>{selectedMedia.includes(m.id)?'✓':'Select'}</span></button>)}</div>}
       <div className="composer-divider"/><label className="field"><span>Post title (optional)</span><input value={title} onChange={e=>setTitle(e.target.value)} maxLength={160}/></label>
       <label className="field"><span>Caption</span><textarea rows={6} value={caption} onChange={e=>setCaption(e.target.value)} maxLength={2200} placeholder="Write your caption here…"/></label>
@@ -241,7 +245,7 @@ function CreatePage({workspaceId,notify}:{workspaceId:string;notify:(v:string)=>
       <button className="button button-primary full-button" disabled={busy} onClick={()=>void publish('now')}>{busy?'Publishing…':'Publish now'}</button>
       <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('schedule')}>Schedule post</button>
       <button className="button button-outline full-button" disabled={busy} onClick={()=>void publish('draft')}>Save draft</button>
-      <p className="fine-print">Only Facebook text posts and single-image Feed posts for Facebook and Instagram are enabled in this first live publishing release. Other formats remain unavailable until their adapters and tests are complete.</p>
+      <p className="fine-print">Facebook supports text, image, carousel and video Feed posts. Instagram supports image, carousel, video, Reels and Stories. Facebook Reels and Stories are still being completed.</p>
     </section></div>
   </>
 }
