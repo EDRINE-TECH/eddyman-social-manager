@@ -335,12 +335,16 @@ async function nextAttemptNumber(env: Env, destinationId: string) {
 }
 
 async function updateParentPostStatus(env: Env, workspaceId: string, postId: string) {
+  const parentResponse = await supabaseFetch(env, `posts?select=status,queue_position&workspace_id=eq.${workspaceId}&id=eq.${postId}&limit=1`);
+  if (!parentResponse.ok) return;
+  const parentRows = await parentResponse.json() as Array<{status:string;queue_position:number|null}>;
+  if (!parentRows[0]) return;
   const response = await supabaseFetch(env, `post_destinations?select=status&workspace_id=eq.${workspaceId}&post_id=eq.${postId}`);
   if (!response.ok) return;
   const rows = await response.json() as Array<{status:string}>;
   if (!rows.length) return;
   const statuses = rows.map(row=>row.status);
-  let status = 'scheduled';
+  let status = parentRows[0].queue_position === null ? 'scheduled' : 'queued';
   if (statuses.every(value=>value==='published')) status='published';
   else if (statuses.every(value=>['failed','unsupported','skipped'].includes(value))) status='failed';
   else if (statuses.every(value=>['published','failed','unsupported','skipped'].includes(value))) status=statuses.includes('published')?'partial_failure':'failed';
