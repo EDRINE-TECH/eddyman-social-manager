@@ -256,6 +256,47 @@ async function publishOneDestination(env: Env, workspaceId: string, destinationI
   return { id: destinationId, status: 'published', externalPostId };
 }
 
+
+async function updateParentPostStatus(env: Env, workspaceId: string, postId: string) {
+  const response = await supabaseFetch(env, `post_destinations?select=status&workspace_id=eq.${workspaceId}&post_id=eq.${postId}`);
+  if (!response.ok) return;
+  const rows = await response.json() as Array<{status:string}>;
+  if (!rows.length) return;
+  const statuses = rows.map(row=>row.status);
+  let status = 'scheduled';
+  if (statuses.every(value=>value==='published')) status='published';
+  else if (statuses.every(value=>['failed','unsupported','skipped'].includes(value))) status='failed';
+  else if (statuses.every(value=>['published','failed','unsupported','skipped'].includes(value))) status=statuses.includes('published')?'partial_failure':'failed';
+  await supabaseFetch(env, `posts?id=eq.${postId}&workspace_id=eq.${workspaceId}`, { method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({status,updated_at:new Date().toISOString()}) });
+}
+async function processScheduledQueue(env: Env) {
+  // Claim one at a time; the database function locks workspace quotas and destination rows.
+  for (let i=0;i<5;i++) {
+    const claim = await supabaseFetch(env, 'rpc/claim_due_destinations', { method:'POST', body:JSON.stringify({batch_size:1}) });
+    if (!claim.ok) break;
+    const claimed = await claim.json() as Array<{id:string;workspace_id:string;post_id:string;retry_count:number}>;
+    const item = claimed[0];
+    if (!item) break;
+    const attemptNumber = Math.min(item.retry_count + 1, 3);
+    try {
+      const result = await publishOneDestination(env,item.workspace_id,item.id);
+      await supabaseFetch(env,`post_destinations?id=eq.${item.id}&workspace_id=eq.${item.workspace_id}`,{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({status:'published',external_post_id:result.externalPostId,published_at:new Date().toISOString(),retry_count:attemptNumber,error_code:null,error_message:null,updated_at:new Date().toISOString()})});
+      await supabaseFetch(env,'publishing_attempts',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({destination_id:item.id,workspace_id:item.workspace_id,attempt_number:attemptNumber,outcome:'success'})});
+    } catch(error) {
+      const message=error instanceof Error?error.message:'Publishing failed.';
+      const code=(error as Error & {code?:string}).code || '';
+      const permanent=['10','100','190','200','368','551'].includes(code) || /not enabled|requires one image|supports Facebook|unsupported|no saved access token|not found|missing its account/i.test(message);
+      const retryCount=permanent?item.retry_count:Math.min(item.retry_count+1,3);
+      const outcome=permanent?'permanent_failure':'temporary_failure';
+      const nextAttemptAt=permanent||retryCount>=3?null:new Date(Date.now()+Math.min(60*Math.pow(2,retryCount-1),60)*60*1000).toISOString();
+      await supabaseFetch(env,`post_destinations?id=eq.${item.id}&workspace_id=eq.${item.workspace_id}`,{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({status:'failed',retry_count:retryCount,next_attempt_at:nextAttemptAt,error_code:code|| (permanent?'permanent':'temporary'),error_message:message.slice(0,1000),updated_at:new Date().toISOString()})});
+      await supabaseFetch(env,'publishing_attempts',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({destination_id:item.id,workspace_id:item.workspace_id,attempt_number:attemptNumber,outcome,error_code:code||null,error_message:message.slice(0,1000)})});
+      if(permanent||retryCount>=3) await supabaseFetch(env,'notification_events',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({workspace_id:item.workspace_id,kind:'publishing_failed',title:'Post could not be published',message:message.slice(0,500)})});
+    }
+    await updateParentPostStatus(env,item.workspace_id,item.post_id);
+  }
+}
+
 async function handle(request: Request, env: Env): Promise<Response> {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204 })
   const url = new URL(request.url)
@@ -559,7 +600,7 @@ export default {
     try { return cors(request, env, await handle(request, env)) }
     catch { return cors(request, env, fail('Unexpected server error.', 500)) }
   },
-  async scheduled(_event: ScheduledController, _env: Env, _ctx: ExecutionContext) {
-    // Automatic publishing remains disabled until the queue processor has been end-to-end tested.
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(processScheduledQueue(env));
   }
 }
