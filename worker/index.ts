@@ -243,8 +243,18 @@ async function publishOneDestination(env: Env, workspaceId: string, destinationI
     throw new Error('Instagram is still processing this media. Try publishing again shortly.');
   };
   if (platform === 'facebook') {
-    if (destination !== 'feed') throw new Error('Facebook Stories and Reels require their dedicated upload flow, which is not enabled yet.');
-    if (contentType === 'text' && media.length === 0) {
+    if(destination==='reel'&&contentType==='reel'&&media.length===1&&media[0].media_type==='video'){
+      const start=await graphPost(version,account.external_account_id+'/video_reels',{upload_phase:'START',access_token:token});
+      const videoId=String(start.video_id||'');
+      if(!videoId)throw new Error('Facebook did not return a Reel upload session.');
+      const uploadUrl=String(start.upload_url||('https://rupload.facebook.com/video-upload/'+version+'/'+videoId));
+      const uploaded=await fetch(uploadUrl,{method:'POST',headers:{Authorization:'OAuth '+token,file_url:urls[0],'User-Agent':'EDDYMAN-SOCIAL-MANAGER'}});
+      const uploadData=await uploaded.json() as Record<string,unknown>;
+      if(!uploaded.ok||uploadData.success!==true)throw new Error('Facebook could not retrieve the Reel video from secure media storage.');
+      result=await graphPost(version,account.external_account_id+'/video_reels',{video_id:videoId,upload_phase:'finish',video_state:'PUBLISHED',description:caption,title:String(post.title||''),access_token:token});
+      result.video_id=result.video_id||videoId;
+    } else if (destination !== 'feed') throw new Error('Facebook Stories are not supported by this publishing build.');
+    else if (contentType === 'text' && media.length === 0) {
       result = await graphPost(version, account.external_account_id + '/feed', { message: caption, access_token: token });
     } else if (contentType === 'image' && media.length === 1 && media[0].media_type === 'image') {
       result = await graphPost(version, account.external_account_id + '/photos', { url: urls[0], caption, published: 'true', access_token: token });
@@ -296,7 +306,7 @@ async function publishOneDestination(env: Env, workspaceId: string, destinationI
       throw new Error('Instagram supports single-image Feed, 2–10 image Feed carousels, video/Reels, and single-image or video Stories in this release.');
     }
   } else throw new Error('Unsupported social platform.');
-  const externalPostId = String(result.id || '');
+  const externalPostId = String(result.id || result.post_id || result.video_id || '');
   if (!externalPostId) throw new Error('Meta did not return a published post ID.');
   return { id: destinationId, status: 'published', externalPostId };
 }
